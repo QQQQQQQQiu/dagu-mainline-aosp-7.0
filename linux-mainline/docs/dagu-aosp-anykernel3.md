@@ -181,6 +181,38 @@ Linux 启动参数相同，内核日志和 panic trace 会直接显示在 L81A �
 `ec5d4b58476d0874f426ff2a300f8e56469d345eea8ab0e0818f852996a0193e`；
 Image 已确认含 `dagu_wdt_ping` / `dagu_kick_abl_wdt` / `qcom_wdt_probe`。
 
+
+#### 第八次（16:24，包 `20270101_081026`）—— 看门狗修复生效，系统存活 >179s
+
+照片 `IMG_20270101_162429.jpg` 时间戳到 179s，系统持续运行并刷 Android
+init/ueventd 日志，说明 30s 看门狗复位已解决。照片中暴露的新问题：
+
+- USB gadget configfs 失败：`UDC core: g1: couldn't find an available UDC
+  or it's busy`。Android 用下游控制器名 `a600000.dwc3`
+  （`androidboot.usbcontroller=a600000.dwc3`），而主线 `sm8250.dtsi`
+  节点名 `usb@a600000` 生成 UDC 名 `a600000.usb`，名字对不上；
+- GPU 固件加载失败：`Direct firmware load for qcom/a650_sqe.fw failed
+  with error -2`（默认 /lib/firmware 无此文件）；
+- 未开启 `CONFIG_BOOT_CONFIG`：ABL 通过 bootconfig 传入的
+  `androidboot.*`（serialno、slot_suffix、vbmeta、hwversion 等）没有
+  进入 `/proc/bootconfig`，Android init 缺 `ro.boot.*` 属性；
+- 用户态：`vendor.qcom_audio` 反复 255、`health@2.0` 缺失、ueventd 写
+  `/sys/class/leds/vibrator/*` 权限失败、SELinux avc denied。
+
+修复（`6bfa296` + `81ad882`）：
+1. `scripts/aosp-patch-dts.py`：source 阶段把 sm8250.dtsi 的
+   `usb_1_dwc3: usb@a600000` 改名为 `dwc3@a600000`，使 UDC 名为
+   `a600000.dwc3`，匹配 ROM 的 USB configfs 脚本；
+2. `config/dagu-aosp.fragment`：开启 `CONFIG_BOOT_CONFIG=y` 和
+   `CONFIG_BOOT_CONFIG_FORCE=y`（并在构建校验断言）；
+3. AK3 cmdline 追加 `firmware_class.path=/vendor/firmware_mnt/image`。
+
+构建 run `53114858636`（artifact `dagu-aosp-7.0-bakasu-ak3-17`），包
+`AnyKernel3_dagu_aosp_7.0_bakasu_20270101_085651.zip`，SHA-256
+`243dd822c41d2721f5d6470eefb1f46c6398dbdaed89d4634dbb6cea7976063e`；
+已验证 DTB 含 `dwc3@a600000` 且无 `usb@a600000`，配置含
+BOOT_CONFIG/FORCE。
+
 > 为适配 fresh v7.0 树，本 fork 对上游重叠补丁做了两处兼容处理：
 > `scripts/aosp-prepatch.py` 预先应用 `apply-overlays.sh` 中顺序靠后的
 > VFE 提频补丁（上游脚本先检查其结果）；`apply-overlays.sh` 中
