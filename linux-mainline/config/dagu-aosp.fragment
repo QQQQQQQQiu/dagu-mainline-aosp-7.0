@@ -104,5 +104,15 @@ CONFIG_CRYPTO_LZO=y
 CONFIG_USB_F_FS=y
 CONFIG_USB_CONFIGFS_F_HID=y
 
+# ---- camera / venus: Linux V4L2 userspace only ----
+# dagu-display.fragment enables mainline CAMSS + sensors + venus by default.
+# AOSP uses its own vendor camera/media HALs, and the overlays' CAMSS call
+# dagu_csid_trace_report() has no definition in this tree, so keep them off.
+# CONFIG_VIDEO_QCOM_CAMSS is not set
+# CONFIG_VIDEO_S5KJN1 is not set
+# CONFIG_VIDEO_IMX596_DAGU is not set
+# CONFIG_VIDEO_QCOM_VENUS is not set
+# CONFIG_VIDEO_V4L2LOOPBACK_DAGU is not set
+
 # ---- pstore user messages ----
 CONFIG_PSTORE_PMSG=y
