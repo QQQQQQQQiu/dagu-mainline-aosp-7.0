@@ -947,7 +947,7 @@
  * qcom,kpss-wdt caps BITE_TIME at 20 bits, so 0xfffff / 32764 Hz = 32 s is
  * the ceiling; 40 was rejected as "out of range" and silently fell back.
  */
-&{/soc@0/watchdog@17c10000} {
+&{/soc/watchdog@17c10000} {
 	timeout-sec = <30>;
 };
 
@@ -1037,7 +1037,7 @@
  * CAF qcom,qpnp-smb5 @ SID 2. Mainline qcom_smbx is SMB2 (25 mA ICL /
  * 7.5 mV float) — wrong for PM8150B. Overlay uses 50 mA / 10 mV.
  */
-&{/soc@0/spmi@c440000/pmic@2} {
+&{/soc/spmi@c440000/pmic@2} {
 	charger@1000 {
 		compatible = "qcom,pm8150b-charger-dagu";
 		reg = <0x1000>;
@@ -1133,11 +1133,11 @@
 	};
 };
 
-&{/soc@0/spmi@c440000/pmic@a} {
+&{/soc/spmi@c440000/pmic@a} {
 	status = "disabled";
 };
 
-&{/soc@0/spmi@c440000/pmic@b} {
+&{/soc/spmi@c440000/pmic@b} {
 	status = "disabled";
 };
 
@@ -1802,7 +1802,7 @@
  * Dump qcom,haptics@c000 on PM8150B SID 3 (LRA, vmax 3600 mV).
  * Mainline pmi632-vib talks the same 0x46 enable / 0x40 drive regs.
  */
-&{/soc@0/spmi@c440000/pmic@3} {
+&{/soc/spmi@c440000/pmic@3} {
 	haptics@c000 {
 		compatible = "qcom,pmi632-vib";
 		reg = <0xc000>;

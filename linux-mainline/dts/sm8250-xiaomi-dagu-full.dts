@@ -51,7 +51,7 @@
 /delete-node/ &framebuffer;
 
 /* Give the real qcom-wdt driver a long bite once it probes. */
-&{/soc@0/watchdog@17c10000} {
+&{/soc/watchdog@17c10000} {
 	timeout-sec = <60>;
 };
 
