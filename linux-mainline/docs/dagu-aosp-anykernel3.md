@@ -103,6 +103,27 @@ overlay 有大量针对下游（4.19）节点的 `__fixups__`，而我们的主�
 > `/dev/block/by-name/dtbo_b`）；以及 root 下 `cat /proc/cmdline` 里
 > `androidboot.dtbo_idx` 的值，反馈给我继续定位。
 
+#### 第三次（13:59，包 `20270101_054814`）—— 内核已被跳转
+
+刷入带 DTBO stub 的包后现象变化：
+`logo(2s) -> 花屏一闪 -> 黑屏(3s) -> logo(1s) -> fastboot`。
+
+- 日志确认 `DTBO backup: /sdcard/dagu-stock-dtbo_b.img` 已执行，
+  `dtbo_b` 写入 8384 字节 stub，`vendor_boot_b` 的 DTB/cmdline 也正确；
+- 说明 ABL 这次成功 apply 了 no-op overlay 并跳进了内核（花屏=内核显示控制器
+  init/接管 framebuffer），约 3 秒后 panic/崩溃复位回 fastboot；
+- 恢复原 ROM 后的 `/proc/cmdline` 显示 `androidboot.dtbo_idx=0`（这个
+  AOSP ROM 的 dtbo 与 HyperOS dump 不同，dagu 条目在 idx 0），但不影响我们
+  stub 按 board-id 匹配 idx 15 被选中。
+
+下一步（`6d6966d`）：在 vendor_boot cmdline 追加
+`console=tty0 fbcon=font:TER16x32 ignore_loglevel loglevel=8 panic=30`。
+AOSP 配置已内建 `DRM_FBDEV_EMULATION` 与 `FRAMEBUFFER_CONSOLE`，与 Huabin
+Linux 启动参数相同，内核日志和 panic trace 会直接显示在 L81A 面板上并停留
+30 秒，便于拍照/抄回定位。另可同时查看 `/sys/fs/pstore/`
+（本次内核确实运行过，ramoops 可能留下 `console-ramoops-0`）。
+
+
 > 为适配 fresh v7.0 树，本 fork 对上游重叠补丁做了两处兼容处理：
 > `scripts/aosp-prepatch.py` 预先应用 `apply-overlays.sh` 中顺序靠后的
 > VFE 提频补丁（上游脚本先检查其结果）；`apply-overlays.sh` 中
