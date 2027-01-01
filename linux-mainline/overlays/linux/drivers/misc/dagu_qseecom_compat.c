@@ -262,6 +262,17 @@ static void qs_dbg_val(char tag, u32 seq, u32 val)
 	pr_err("%s\n", buf);
 }
 
+static void qs_dbg_word(u32 idx, u32 val)
+{
+	char buf[160];
+	int p, i;
+
+	p = scnprintf(buf, sizeof(buf), "ZW%03x ", idx & 0xfff);
+	for (i = 0; i < 7; i++)
+		p += scnprintf(buf + p, sizeof(buf) - p, "%08x ", val);
+	pr_err("%s\n", buf);
+}
+
 static int qs_send_cmd_scm(struct qs_client *c, bool whitelist,
 			   phys_addr_t req_phys, u32 req_len,
 			   phys_addr_t rsp_phys, u32 rsp_len, u64 *res_out)
@@ -868,6 +879,17 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			qs_dbg_val('K', sq, ww[1]);
 			qs_dbg_val('L', sq, ww[2]);
 			qs_dbg_val('M', sq, ww[3]);
+			if (ww[0] != 0 || ret || res[0]) {
+				const u32 *rw = (const u32 *)((u8 *)c->sb_vaddr +
+					(req_uva - c->sb_uva));
+				u32 nw = (req.cmd_req_len + 3) / 4;
+				u32 i;
+
+				if (nw > 140)
+					nw = 140;
+				for (i = 0; i < nw; i++)
+					qs_dbg_word(i, rw[i]);
+			}
 		}
 		if (!ret && res[0] == QSEOS_RESULT_SUCCESS)
 			return 0;
