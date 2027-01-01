@@ -17,6 +17,7 @@ CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y
 # the vendor_boot cmdline header.  Without this the kernel never exposes
 # them to /proc/bootconfig and Android init misses those ro.boot.* props.
 CONFIG_BOOT_CONFIG=y
+CONFIG_BOOT_CONFIG_FORCE=y
 
 # ---- Android Binder / IPC ----
 CONFIG_ANDROID_BINDER_IPC=y
