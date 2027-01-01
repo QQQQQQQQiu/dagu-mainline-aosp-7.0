@@ -395,9 +395,11 @@ static int qs_app_lookup_scm(const char *name, u32 *app_id)
 		     DAGU_SCM_ARGS(2, DAGU_SCM_RW, DAGU_SCM_VAL),
 		     args, 2, res);
 	qcom_tzmem_free(tzbuf);
+	pr_info("qseecom: APP_LOOKUP '%s' (len %zu) ret=%d result=%llu type=%llx data=%llx\n",
+		name, len, ret, res[0], res[1], res[2]);
 	if (ret)
 		return ret;
-	if (res[0] == 0xFFFFFFFFu) {	/* QSEOS_RESULT_FAILURE */
+	if (res[0] == 0xFFFFFFFFull) {	/* QSEOS_RESULT_FAILURE */
 		*app_id = 0;
 		return 0;
 	}
@@ -615,6 +617,8 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		}
 		mutex_unlock(&qs_lock);
 		req.app_id = app_id;
+		pr_info("qseecom: APP_LOADED_QUERY '%s' -> app_id=%u arch=%u\n",
+			req.app_name, app_id, req.app_arch);
 		if (copy_to_user(argp, &req, sizeof(req)))
 			return -EFAULT;
 		return 0;
