@@ -24,6 +24,32 @@
   - `config-7.0.0-dagu-aosp`、`kernelrelease.txt`
   - `Image`、`sm8250-xiaomi-dagu.dtb`、`prepared/SHA256SUMS.txt`
 
+## 已验证的 CI 构建（2027-01-01）
+
+- 工作流 run：`53080449960`（提交 `bd3b7ab`）全部步骤成功；
+- artifact：`dagu-aosp-7.0-bakasu-ak3-8`（114 MB），内含
+  `AnyKernel3_dagu_aosp_7.0_bakasu_20270101_032128.zip`（31 MB），
+  SHA-256 `0bd2bb6d634edf75d2007186286e065d3aae1d85cedd5e9ecd1dc10e1176a38a`；
+- `kernelrelease` = `7.0.0-dagu-aosp`；BakaSU `v1.0.0-e2a78aaa`
+  （version code 35365，manual hook 模式）；
+- 配置确认：`CONFIG_KSU=y`、`CONFIG_KSU_MANUAL_HOOK=y`、
+  `CONFIG_LSM="selinux,bpf"`、`CONFIG_ANDROID_BINDER_IPC=y`、
+  `CONFIG_ANDROID_BINDERFS=y`、`CONFIG_DMABUF_HEAPS* =y`、
+  `CONFIG_FS_ENCRYPTION=y`、`CONFIG_F2FS_FS=y`、`CONFIG_EROFS_FS=y`、
+  `CONFIG_DM_VERITY=y`、`CONFIG_USB_CONFIGFS_F_FS=y`；
+  编译日志确认 BakaSU `manual_hook_check` 全部通过；
+- 产物中 `Image` 为 ARM64、`text_offset=0x80000`、内嵌 FDT magic 已清零；
+  `dtb` 根节点含 `qcom,msm-id = <0x164 0x20001>`、`qcom,board-id = <0 0>`、
+  `compatible = "xiaomi,dagu"`、`model = "Xiaomi Pad 5 Pro 12.4"`。
+
+> 为适配 fresh v7.0 树，本 fork 对上游重叠补丁做了两处兼容处理：
+> `scripts/aosp-prepatch.py` 预先应用 `apply-overlays.sh` 中顺序靠后的
+> VFE 提频补丁（上游脚本先检查其结果）；`apply-overlays.sh` 中
+> `dagu_ipp_errrec` 的陈旧检查改为警告（该符号在 fresh 树没有被任何补丁
+> 写入 csidgen）。AOSP 配置同时关闭主线 CAMSS/Venus（Android 使用自己的
+> vendor HAL，且 `camss-vfe-480.c` 引用了未定义的
+> `dagu_csid_trace_report()`）；zram 因此使用内核默认的序数 `lzo-rle`。
+
 ## 本地构建
 
 ```bash
