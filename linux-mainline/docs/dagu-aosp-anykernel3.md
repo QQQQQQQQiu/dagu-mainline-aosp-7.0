@@ -26,23 +26,52 @@
 
 ## 已验证的 CI 构建（2027-01-01）
 
-- 工作流 run：`53083333859`（提交 `5a4c024`）全部步骤成功；
-- artifact：`dagu-aosp-7.0-bakasu-ak3-9`（约 114 MB），内含
-  `AnyKernel3_dagu_aosp_7.0_bakasu_20270101_035311.zip`（约 31 MB），
-  SHA-256 `6d9b3ff8c0b479ad62d28107998ac76e5cef22260d048e299f921c6d1dc21cce`；
+- 工作流 run：`53091587856`（提交 `486a3aa`）全部步骤成功；
+- artifact：`dagu-aosp-7.0-bakasu-ak3-10`（约 114 MB），内含
+  `AnyKernel3_dagu_aosp_7.0_bakasu_20270101_051059.zip`（约 31 MB），
+  SHA-256 `b774e1e140285ecd51bced8d9ad7863e479521991d28c16c3bf6bc28db6fb900`；
 - `kernelrelease` = `7.0.0-dagu-aosp`；BakaSU `v1.0.0-e2a78aaa`
   （version code 35365，manual hook 模式）；
-- 配置确认：`CONFIG_KSU=y`、`CONFIG_KSU_MANUAL_HOOK=y`、
-  `CONFIG_LSM="selinux,bpf"`、`CONFIG_ANDROID_BINDER_IPC=y`、
-  `CONFIG_ANDROID_BINDERFS=y`、`CONFIG_DMABUF_HEAPS* =y`、
-  `CONFIG_FS_ENCRYPTION=y`、`CONFIG_F2FS_FS=y`、`CONFIG_EROFS_FS=y`、
-  `CONFIG_DM_VERITY=y`、`CONFIG_USB_CONFIGFS_F_FS=y`、
-  `CONFIG_ZRAM_BACKEND_LZ4=y`、`CONFIG_ZRAM_DEF_COMP="lz4"`、
-  `CONFIG_BLK_INLINE_ENCRYPTION_FALLBACK=y`；
-  编译日志确认 BakaSU `manual_hook_check` 全部通过；
+- 配置确认：`CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y`、`CONFIG_QCOM_WDT=y`、
+  `CONFIG_KSU=y`、`CONFIG_KSU_MANUAL_HOOK=y`、`CONFIG_LSM="selinux,bpf"`、
+  `CONFIG_ANDROID_BINDER_IPC=y`、`CONFIG_ANDROID_BINDERFS=y`、
+  `CONFIG_DMABUF_HEAPS* =y`、`CONFIG_FS_ENCRYPTION=y`、`CONFIG_F2FS_FS=y`、
+  `CONFIG_EROFS_FS=y`、`CONFIG_DM_VERITY=y`、`CONFIG_USB_CONFIGFS_F_FS=y`、
+  `CONFIG_ZRAM_DEF_COMP="lz4"`、`CONFIG_BLK_INLINE_ENCRYPTION_FALLBACK=y`；
 - 产物中 `Image` 为 ARM64、`text_offset=0x80000`、内嵌 FDT magic 已清零；
   `dtb` 根节点含 `qcom,msm-id = <0x164 0x20001>`、`qcom,board-id = <0 0>`、
   `compatible = "xiaomi,dagu"`、`model = "Xiaomi Pad 5 Pro 12.4"`。
+
+### 首次真机刷入诊断（2027-01-01 12:46）
+
+首次用 KernelSU 管理器刷入 `20270101_035311` 后：logo 显示约 2 秒后直接进入
+fastboot；刷回 `boot_b`/`vendor_boot_b` 备份可正常开机。日志显示：
+
+- AK3 正确识别 `boot_b` / `vendor_boot_b`（A/B 槽位 B，boot header v3）；
+- `repack` 后 boot KERNEL_SZ 从 57.8 MB 变为 81.9 MB、vendor_boot DTB
+  从 1.61 MB 变为 197 KB、cmdline 仍保留 ROM 原始命令行；
+- 原始 cmdline 含 `reboot=panic_warm`，且缺少 dagu 主线 bring-up 参数；
+- `dagu.fragment` 为 Linux ramdisk 关闭了 `WATCHDOG_HANDLE_BOOT_ENABLED`：
+  ABL 留下的 KPSS 看门狗约 2 秒超时，而 Android init 不会在 2 秒内打开
+  `/dev/watchdog`，因此表现为 logo 2 秒后回 fastboot。
+
+修复（`486a3aa`）：
+1. `config/dagu-aosp.fragment` 强制 `CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y`，
+   内核在用户态接管前持续喂狗；
+2. `scripts/aosp-pack-ak3.sh` 在 vendor_boot `dump_boot` 后修改 header：
+   去掉 `reboot=panic_warm`，并用 AK3 的 `patch_cmdline` 追加经 Huabin
+   验证的 bring-up 参数：`iommu.strict=0`、`clk_ignore_unused`、
+   `pd_ignore_unused`、`regulator_ignore_unused`、`cpuidle.off=1`、
+   `arm-smmu.disable_bypass=0`、`fw_devlink=off`、
+   `fw_devlink.sync_state=disabled`、`kpti=off`、
+   `msm.dpu_use_virtual_planes=1`。AK3 刷入日志会打印
+   `dagu vendor_boot cmdline: ...` 以便确认。
+
+> 若仍启动失败：恢复备份开机后，可用 root 读取 `/sys/fs/pstore/`
+> （DTS 的 ramoops 保留内存，`CONFIG_PSTORE_RAM/CONSOLE=y`）；若内核 panic，
+> `reboot=panic_warm` 已去掉，panic 会按 `CONFIG_PANIC_TIMEOUT=5` 重启并留下
+> pstore 日志，把 `ls /sys/fs/pstore/` 与 `cat /sys/fs/pstore/console-ramoops*`
+> 内容发来即可继续定位。
 
 > 为适配 fresh v7.0 树，本 fork 对上游重叠补丁做了两处兼容处理：
 > `scripts/aosp-prepatch.py` 预先应用 `apply-overlays.sh` 中顺序靠后的
