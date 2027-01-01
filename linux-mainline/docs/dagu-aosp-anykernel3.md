@@ -98,6 +98,21 @@ overlay 有大量针对下游（4.19）节点的 `__fixups__`，而我们的主�
 > 或 fastboot 刷回自己的 `dtbo_b` 备份。只恢复 `boot_b`/`vendor_boot_b`
 > 而保留 stub dtbo 时，4.19 可能同样无法启动或硬件异常。
 
+
+#### 第四次（14:39，包 `20270101_061233`）—— 屏幕日志 + ramoops
+
+- 屏幕能看到内核日志但不到 1 秒就重启回 fastboot；说明 `panic=30`
+  没起作用（不是普通 panic 延时重启），更像硬件看门狗复位或其他直接
+  reboot 路径，需读日志确认；
+- 恢复 ROM 后在 `/sys/fs/pstore/console-ramoops-0` 拿到了记录，但内容
+  是乱码（只有前 4 KB 且字符被打乱）：Linux 7.0 默认
+  `CONFIG_PSTORE_COMPRESS=y`（zlib deflate），4.19 recovery ROM 的 pstore
+  无法正确解码。
+- 修复（`26310f6`）：AOSP 配置关闭 `CONFIG_PSTORE_COMPRESS`
+  （`# CONFIG_PSTORE_COMPRESS is not set`，并在构建校验里断言未开启），
+  让 ramoops 直接存明文；`PSTORE_DEFAULT_KMSG_BYTES` 受 `CONFIG_EXPERT`
+  保护保持 10240（kmsg_dump_get_buffer 存的是日志尾部 10 KB，足够看崩溃点）。
+
 > 若这次仍无法启动：恢复三个分区后，确认日志里是否出现
 > `DTBO backup:` 以及 AK3 是否真的执行了 `flash_generic dtbo`（会打印
 > `/dev/block/by-name/dtbo_b`）；以及 root 下 `cat /proc/cmdline` 里
