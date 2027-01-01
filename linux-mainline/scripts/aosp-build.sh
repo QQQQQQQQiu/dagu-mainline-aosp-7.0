@@ -103,6 +103,9 @@ stage_source() {
 	log "打 qcom_scm 原始 QSEECOM 调用补丁（供 /dev/qseecom 兼容驱动使用）"
 	python3 "$ROOT/scripts/aosp-patch-qcom-scm.py" "$KERNEL_SRC"
 
+	log "恢复 UFS_IOCTL_QUERY(0x5388)（供 vendor librpmb 初始化 RPMB）"
+	python3 "$ROOT/scripts/aosp-patch-ufs-ioctl.py" "$KERNEL_SRC"
+
 	log "接入 BakaSU 内核模块"
 	ln -sfn ../KernelSU/kernel "$KERNEL_SRC/drivers/kernelsu"
 	[ -f "$KERNEL_SRC/drivers/kernelsu/Kconfig" ] \
