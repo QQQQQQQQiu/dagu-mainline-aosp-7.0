@@ -163,22 +163,33 @@ stage_config() {
 		grep -q "^$1=y$" "$cfg" || missing+=("$1=y")
 	}
 	require_not_set() {
-		grep -q "^$1 is not set$" "$cfg" || missing+=("$1=n")
+		# .config spells unset bools as "# CONFIG_FOO is not set".
+		grep -q "^# $1 is not set$" "$cfg" || missing+=("$1=n")
+	}
+	require_not_y() {
+		# Choice members / hidden bools may be absent entirely (or "# ... is not set").
+		if grep -q "^$1=y$" "$cfg"; then
+			missing+=("$1!=y")
+		fi
 	}
 	require_y CONFIG_KSU
 	require_y CONFIG_KSU_MANUAL_HOOK
 	require_y CONFIG_KSU_MANUAL_HOOK_AUTO_INPUT_HOOK
 	require_y CONFIG_KALLSYMS_ALL
-	require_not_set CONFIG_KSU_TRACEPOINT_HOOK
-	require_not_set CONFIG_KSU_MANUAL_HOOK_AUTO_SETUID_HOOK
-	require_not_set CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK
+	require_not_y CONFIG_KSU_TRACEPOINT_HOOK
+	require_not_y CONFIG_KSU_MANUAL_HOOK_AUTO_SETUID_HOOK
+	require_not_y CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK
 
 	require_y CONFIG_ANDROID_BINDER_IPC
 	require_y CONFIG_ANDROID_BINDERFS
 	require_y CONFIG_SECURITY_SELINUX
 	require_y CONFIG_SECURITY_SELINUX_DEVELOP
 	require_y CONFIG_BPF_LSM
-	grep -q '^CONFIG_LSM=.*selinux' "$cfg" || missing+=("CONFIG_LSM 含 selinux")
+	if ! grep -q '^CONFIG_LSM=.*selinux' "$cfg"; then
+		missing+=("CONFIG_LSM 含 selinux")
+		echo "debug: BakaSU/LSM related config:" >&2
+		grep -E '^(CONFIG_LSM=|# CONFIG_LSM|CONFIG_KSU|CONFIG_KALLSYMS_ALL|CONFIG_BPF_LSM|CONFIG_SECURITY_SELINUX)' "$cfg" >&2 || true
+	fi
 
 	require_y CONFIG_SYNC_FILE
 	require_y CONFIG_DMABUF_HEAPS
