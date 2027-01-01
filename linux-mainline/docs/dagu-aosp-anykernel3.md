@@ -159,6 +159,28 @@ Linux 启动参数相同，内核日志和 panic trace 会直接显示在 L81A �
 （本次内核确实运行过，ramoops 可能留下 `console-ramoops-0`）。
 
 
+
+#### 第六/七次（16:01 之后）—— 内核已进入 Android 用户态，30s 后被看门狗复位
+
+用户提取的 `log1601.txt` 显示：主线 7.0 已成功启动 Android init 第二阶段
+（约 27s 时 `init: starting service 'vendor.qcom_audio'...`、
+`hwservicemanager` pid 295、`ueventd` 等），随后在约 30s 处**无 panic
+输出地突然复位**——正是 `qcom-wdt-early-dagu.c` 在 `early_initcall`
+设定的 30s BITE 到期（watchdog core / Android 侧没能及时接管喂狗）。
+
+日志还暴露后续要处理的用户态问题（先让系统能存活再看）：
+- `vendor.qcom_audio` 反复以 255 退出（主线音频接口与 vendor HAL 不匹配）；
+- `android.hardware.health@2.0::IHealth/default` 缺失；
+- `ueventd` 对 `/sys/class/leds/vibrator/*` 写入失败并反复重启。
+
+修复（`4f9ee98`）：在 `overlays/linux/drivers/watchdog/qcom-wdt-early-dagu.c`
+中保留 early ioremap，用定时器每 10s 写 `WDT_RST` 喂狗（bring-up 期间
+绕过 30s 咬合，待 /dev/watchdog 交接正常后再移除）。构建 run
+`53110900236`（artifact `dagu-aosp-7.0-bakasu-ak3-15`），包
+`AnyKernel3_dagu_aosp_7.0_bakasu_20270101_081026.zip`，SHA-256
+`ec5d4b58476d0874f426ff2a300f8e56469d345eea8ab0e0818f852996a0193e`；
+Image 已确认含 `dagu_wdt_ping` / `dagu_kick_abl_wdt` / `qcom_wdt_probe`。
+
 > 为适配 fresh v7.0 树，本 fork 对上游重叠补丁做了两处兼容处理：
 > `scripts/aosp-prepatch.py` 预先应用 `apply-overlays.sh` 中顺序靠后的
 > VFE 提频补丁（上游脚本先检查其结果）；`apply-overlays.sh` 中
