@@ -20,6 +20,8 @@ CONFIG_SECURITY_SELINUX=y
 CONFIG_SECURITY_SELINUX_DEVELOP=y
 CONFIG_SECURITY_SELINUX_BOOTPARAM=y
 CONFIG_BPF_LSM=y
+# 7.0 default LSM string omits selinux unless a DEFAULT_SECURITY_* is set.
+CONFIG_LSM="selinux,bpf"
 
 # ---- BakaSU (non-GKI, manual hooks) ----
 # CONFIG_KSU_TRACEPOINT_HOOK is not set
