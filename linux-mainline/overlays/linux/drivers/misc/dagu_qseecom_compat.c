@@ -617,6 +617,11 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		}
 		mutex_unlock(&qs_lock);
 		req.app_id = app_id;
+		if (app_id) {
+			c->app_id = app_id;
+			c->arch = req.app_arch;
+			strscpy(c->name, req.app_name, sizeof(c->name));
+		}
 		pr_info("qseecom: APP_LOADED_QUERY '%s' -> app_id=%u arch=%u\n",
 			req.app_name, app_id, req.app_arch);
 		if (copy_to_user(argp, &req, sizeof(req)))
