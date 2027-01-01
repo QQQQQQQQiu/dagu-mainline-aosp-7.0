@@ -86,10 +86,10 @@ stage_source() {
 	[ -d "$BAKASU_DIR/kernel" ] || die "缺少 BakaSU/kernel，先运行 $0 fetch"
 
 	log "应用 dagu 设备树"
-	"$ROOT/scripts/apply-dts.sh"
+	bash "$ROOT/scripts/apply-dts.sh"
 
 	log "应用 dagu overlay 驱动与内核补丁"
-	"$ROOT/scripts/apply-overlays.sh"
+	bash "$ROOT/scripts/apply-overlays.sh"
 
 	log "接入 BakaSU 内核模块"
 	ln -sfn ../KernelSU/kernel "$KERNEL_SRC/drivers/kernelsu"
@@ -262,7 +262,7 @@ PY
 stage_pack() {
 	[ -f "$DIST/Image" ] || die "缺少 $DIST/Image，先运行 $0 kernel"
 	[ -f "$DIST/$DTB_NAME" ] || die "缺少 $DIST/$DTB_NAME，先运行 $0 kernel"
-	"$ROOT/scripts/aosp-pack-ak3.sh"
+	bash "$ROOT/scripts/aosp-pack-ak3.sh"
 }
 
 case "$STAGE" in
