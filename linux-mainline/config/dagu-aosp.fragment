@@ -128,3 +128,8 @@ CONFIG_USB_CONFIGFS_F_HID=y
 
 # ---- pstore user messages ----
 CONFIG_PSTORE_PMSG=y
+# Linux 7.0 defaults PSTORE_COMPRESS=y (zlib deflate).  The 4.19 recovery
+# ROM's pstore cannot decode those records (console-ramoops comes back as
+# garbled text), so store raw text and keep a larger log for crash triage.
+# CONFIG_PSTORE_COMPRESS is not set
+CONFIG_PSTORE_DEFAULT_KMSG_BYTES=262144
