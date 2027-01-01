@@ -81,12 +81,20 @@ def prepare_dtb(src: Path, dst: Path) -> None:
         subprocess.check_call(
             [fdtput, "-tx", str(tmp), "/", "qcom,board-id", "0x0", "0x0"]
         )
+        # Allow pstore to dump on SHUTDOWN/EMERG as well as OOPS/PANIC: the
+        # ramoops DT default max-reason is OOPS(2); KMSG_DUMP_SHUTDOWN is 4.
+        # With max-reason=5 an init-triggered reboot or emergency_restart
+        # still leaves the last 10 KB of dmesg in ramoops.
+        subprocess.check_call(
+            [fdtput, "-tx", str(tmp),
+             "/reserved-memory/ramoops@b0000000", "max-reason", "5"]
+        )
         data = tmp.read_bytes()
     if data[:4] != b"\xd0\x0d\xfe\xed":
         raise SystemExit("error: prepared DTB lost FDT magic")
     dst.write_bytes(data)
     print(f"DTB prepared: {src.stat().st_size} -> {dst.stat().st_size} bytes; "
-          f"root qcom,msm-id=0x164,0x20001 board-id=0,0")
+          f"root qcom,msm-id=0x164,0x20001 board-id=0,0; ramoops max-reason=5")
 
 
 def main() -> int:

@@ -94,6 +94,9 @@ stage_source() {
 	log "应用 dagu overlay 驱动与内核补丁"
 	bash "$ROOT/scripts/apply-overlays.sh"
 
+	log "打 ramoops 旧格式头补丁（供 4.19 recovery ROM 读取 pstore）"
+	python3 "$ROOT/scripts/aosp-patch-pstore.py" "$KERNEL_SRC"
+
 	log "接入 BakaSU 内核模块"
 	ln -sfn ../KernelSU/kernel "$KERNEL_SRC/drivers/kernelsu"
 	[ -f "$KERNEL_SRC/drivers/kernelsu/Kconfig" ] \
