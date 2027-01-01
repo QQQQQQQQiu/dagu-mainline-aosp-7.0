@@ -24,6 +24,7 @@
 #include <linux/fs.h>
 #include <linux/file.h>
 #include <linux/miscdevice.h>
+#include <linux/mm.h>
 #include <linux/platform_device.h>
 #include <linux/dma-buf.h>
 #include <linux/slab.h>
@@ -200,6 +201,10 @@ struct qs_client {
 	/* sglistinfo table passed to TZ on the whitelist SEND_DATA command */
 	void *sg_tbl;
 	phys_addr_t sg_tbl_phys;
+	/* tzmem bounce buffer used for SEND_CMD req/rsp */
+	void *bounce;
+	phys_addr_t bounce_phys;
+	size_t bounce_size;
 };
 
 static LIST_HEAD(qs_apps);
@@ -245,6 +250,18 @@ static int qs_query_feature(u32 feature, u32 *version)
 }
 
 static u32 qs_dbg_seq;
+
+static u32 qs_fnv(const void *p, size_t len)
+{
+	const u8 *d = p;
+	u32 h = 2166136261u;
+
+	while (len--) {
+		h ^= *d++;
+		h *= 16777619u;
+	}
+	return h;
+}
 
 /*
  * The ramoops console record on this board suffers deterministic per-byte
@@ -790,8 +807,10 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	case QSEECOM_IOCTL_SEND_CMD_REQ: {
 		struct qseecom_send_cmd_req req;
 		u64 req_uva, rsp_uva, sb_end;
+		u32 req_off, rsp_off;
 		phys_addr_t req_phys, rsp_phys;
 		u64 res[3] = {}, res2[3] = {};
+		u32 h_cfu, h_sbv, h_after;
 		bool wl;
 
 		if (copy_from_user(&req, argp, sizeof(req)))
@@ -814,14 +833,6 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			       req.cmd_req_len, req.resp_len, c->sb_size);
 			return -ENOMEM;
 		}
-		/*
-		 * Legacy libQSEEComAPI places both command and response buffers
-		 * inside the ION shared buffer registered by SET_MEM_PARAM; the
-		 * downstream driver converts the user virtual pointers to
-		 * sb_phys + offset (the TZ keymaster app validates them against
-		 * its registered shared buffer).  Do the same here instead of
-		 * bouncing through separate tzmem buffers.
-		 */
 		req_uva = (u64)(uintptr_t)req.cmd_req_buf;
 		rsp_uva = (u64)(uintptr_t)req.resp_buf;
 		sb_end = c->sb_uva + c->sb_size;
@@ -831,8 +842,44 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			       req_uva, rsp_uva, c->sb_uva, c->sb_size);
 			return -EINVAL;
 		}
-		req_phys = c->sb_phys + (req_uva - c->sb_uva);
-		rsp_phys = c->sb_phys + (rsp_uva - c->sb_uva);
+		req_off = (u32)(req_uva - c->sb_uva);
+		rsp_off = (u32)(rsp_uva - c->sb_uva);
+
+		/*
+		 * Bounce request/response through tzmem memory owned by the
+		 * kernel: copy_from_user() gives us a coherent view of what the
+		 * HAL wrote (the legacy ION mapping may be write-combining and
+		 * not flushed before the SMC), and TZ then parses memory that is
+		 * definitely TZ-accessible.  This mirrors the mainline QSEECOM
+		 * app_send contract (buffers must be qcom_tzmem memory).
+		 */
+		if (!c->bounce || c->bounce_size < c->sb_size) {
+			if (c->bounce)
+				qcom_tzmem_free(c->bounce);
+			c->bounce_size = PAGE_ALIGN(c->sb_size);
+			c->bounce = qcom_tzmem_alloc(qs_pool, c->bounce_size,
+						     GFP_KERNEL);
+			if (!c->bounce) {
+				c->bounce_phys = 0;
+				c->bounce_size = 0;
+				pr_err("qseecom: SEND_CMD bounce alloc %zu failed\n",
+				       c->sb_size);
+				return -ENOMEM;
+			}
+			c->bounce_phys = qcom_tzmem_to_phys(c->bounce);
+		}
+		if (!c->bounce || !c->bounce_phys)
+			return -ENOMEM;
+		memset(c->bounce, 0, c->bounce_size);
+		if (copy_from_user((u8 *)c->bounce + req_off,
+				   (const void __user *)req_uva,
+				   req.cmd_req_len))
+			return -EFAULT;
+		mb();
+		req_phys = c->bounce_phys + req_off;
+		rsp_phys = c->bounce_phys + rsp_off;
+		h_cfu = qs_fnv((u8 *)c->bounce + req_off, req.cmd_req_len);
+		h_sbv = qs_fnv((u8 *)c->sb_vaddr + req_off, req.cmd_req_len);
 
 		/*
 		 * The whitelist SEND_DATA command takes an extra sglistinfo
@@ -856,14 +903,15 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			u32 rw[4] = {}, ww[4] = {};
 			const u32 *p;
 
-			p = (const u32 *)((u8 *)c->sb_vaddr +
-					  (req_uva - c->sb_uva));
+			p = (const u32 *)((u8 *)c->bounce + req_off);
 			rw[0] = p[0]; rw[1] = p[1]; rw[2] = p[2]; rw[3] = p[3];
 			ret = qs_send_cmd_scm(c, wl, req_phys, req.cmd_req_len,
 					      rsp_phys, req.resp_len, res);
-			p = (const u32 *)((u8 *)c->sb_vaddr +
-					  (rsp_uva - c->sb_uva));
+			dma_rmb();
+			p = (const u32 *)((u8 *)c->bounce + rsp_off);
 			ww[0] = p[0]; ww[1] = p[1]; ww[2] = p[2]; ww[3] = p[3];
+			h_after = qs_fnv((u8 *)c->bounce + req_off,
+					 req.cmd_req_len);
 
 			qs_dbg_val('A', sq, req.cmd_req_len);
 			qs_dbg_val('B', sq, req.resp_len);
@@ -879,9 +927,12 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			qs_dbg_val('K', sq, ww[1]);
 			qs_dbg_val('L', sq, ww[2]);
 			qs_dbg_val('M', sq, ww[3]);
+			qs_dbg_val('N', sq, h_cfu);
+			qs_dbg_val('O', sq, h_sbv);
+			qs_dbg_val('P', sq, h_after);
 			if (ww[0] != 0 || ret || res[0]) {
-				const u32 *rw = (const u32 *)((u8 *)c->sb_vaddr +
-					(req_uva - c->sb_uva));
+				const u32 *rw = (const u32 *)((u8 *)c->bounce +
+							      req_off);
 				u32 nw = (req.cmd_req_len + 3) / 4;
 				u32 i;
 
@@ -891,6 +942,9 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 					qs_dbg_word(i, rw[i]);
 			}
 		}
+		if (copy_to_user((void __user *)rsp_uva,
+				 (u8 *)c->bounce + rsp_off, req.resp_len))
+			return -EFAULT;
 		if (!ret && res[0] == QSEOS_RESULT_SUCCESS)
 			return 0;
 
@@ -911,9 +965,14 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			wl ? "whitelist" : "legacy", ret, res[0],
 			wl ? "legacy" : "whitelist");
 		if (wl || c->sg_tbl) {
+			memset((u8 *)c->bounce + rsp_off, 0, req.resp_len);
 			ret = qs_send_cmd_scm(c, !wl, req_phys,
 					      req.cmd_req_len, rsp_phys,
 					      req.resp_len, res2);
+			if (copy_to_user((void __user *)rsp_uva,
+					 (u8 *)c->bounce + rsp_off,
+					 req.resp_len))
+				return -EFAULT;
 			if (!ret && res2[0] == QSEOS_RESULT_SUCCESS) {
 				qs_whitelist_supported = !wl;
 				pr_err("qseecom: SEND_CMD switched to %s command\n",
@@ -974,6 +1033,8 @@ static int qs_release(struct inode *inode, struct file *filp)
 		return 0;
 	if (c->sg_tbl)
 		qcom_tzmem_free(c->sg_tbl);
+	if (c->bounce)
+		qcom_tzmem_free(c->bounce);
 	if (c->sb)
 		dma_buf_put(c->sb);
 	kfree(c);
