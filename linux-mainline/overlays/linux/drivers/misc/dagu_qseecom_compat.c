@@ -621,7 +621,13 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			req.app_name, app_id, req.app_arch);
 		if (copy_to_user(argp, &req, sizeof(req)))
 			return -EFAULT;
-		return 0;
+		/*
+		 * Legacy libQSEEComAPI ABI: a zero ioctl return means "app not
+		 * loaded"; an already-loaded app must return -1 with errno=EEXIST
+		 * (the downstream driver ends qseecom_query_app_loaded() with
+		 * ret = -EEXIST after copying the app_id back to userspace).
+		 */
+		return app_id ? -EEXIST : 0;
 	}
 	case QSEECOM_IOCTL_UNLOAD_APP_REQ:
 		mutex_lock(&qs_lock);
