@@ -88,6 +88,9 @@ stage_source() {
 	log "应用 dagu 设备树"
 	bash "$ROOT/scripts/apply-dts.sh"
 
+	log "预处理 overlay 顺序依赖（fresh 7.0 树）"
+	python3 "$ROOT/scripts/aosp-prepatch.py" "$KERNEL_SRC"
+
 	log "应用 dagu overlay 驱动与内核补丁"
 	bash "$ROOT/scripts/apply-overlays.sh"
 
