@@ -97,6 +97,9 @@ stage_source() {
 	log "打 ramoops 旧格式头补丁（供 4.19 recovery ROM 读取 pstore）"
 	python3 "$ROOT/scripts/aosp-patch-pstore.py" "$KERNEL_SRC"
 
+	log "修正 dwc3 DT 节点名（让 UDC 名为 a600000.dwc3，匹配 ROM 的 USB configfs 脚本）"
+	python3 "$ROOT/scripts/aosp-patch-dts.py" "$KERNEL_SRC"
+
 	log "接入 BakaSU 内核模块"
 	ln -sfn ../KernelSU/kernel "$KERNEL_SRC/drivers/kernelsu"
 	[ -f "$KERNEL_SRC/drivers/kernelsu/Kconfig" ] \
@@ -221,6 +224,7 @@ stage_config() {
 	require_y CONFIG_USB_CONFIGFS_F_FS
 	require_y CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED
 	require_y CONFIG_QCOM_WDT
+	require_y CONFIG_BOOT_CONFIG
 	require_y CONFIG_PSTORE_RAM
 	require_y CONFIG_PSTORE_CONSOLE
 	require_not_y CONFIG_PSTORE_COMPRESS

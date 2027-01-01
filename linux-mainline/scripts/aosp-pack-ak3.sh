@@ -169,6 +169,9 @@ patch_cmdline "panic=" "panic=30";
 # Make sure pstore dumps on every kmsg_dump reason (SHUTDOWN/EMERG too),
 # independent of whether bootconfig passed the ROM's copy through.
 patch_cmdline "printk.always_kmsg_dump" "printk.always_kmsg_dump=1";
+# GPU Zap/SQE/GMU firmware lives in the modem partition mounted by Android
+# at /vendor/firmware_mnt/image; default /lib/firmware has none of it.
+patch_cmdline "firmware_class.path=" "firmware_class.path=/vendor/firmware_mnt/image";
 echo "dagu vendor_boot cmdline: \$(grep '^cmdline=' "\$SPLITIMG/header")";
 
 write_boot;

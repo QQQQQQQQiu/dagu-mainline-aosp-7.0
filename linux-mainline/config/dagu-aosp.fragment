@@ -12,6 +12,11 @@ CONFIG_LOCALVERSION="-dagu-aosp"
 # resets straight back to fastboot.  Keep the kernel petting it until
 # Android's watchdog userspace takes over.
 CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y
+# Android bootloader passes androidboot.* extras (serialno, slot_suffix,
+# vbmeta state, hwversion, usbcontroller, dtbo_idx...) via bootconfig, not
+# the vendor_boot cmdline header.  Without this the kernel never exposes
+# them to /proc/bootconfig and Android init misses those ro.boot.* props.
+CONFIG_BOOT_CONFIG=y
 
 # ---- Android Binder / IPC ----
 CONFIG_ANDROID_BINDER_IPC=y
