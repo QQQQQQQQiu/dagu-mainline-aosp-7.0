@@ -106,6 +106,9 @@ stage_source() {
 	log "恢复 UFS_IOCTL_QUERY(0x5388)（供 vendor librpmb 初始化 RPMB）"
 	python3 "$ROOT/scripts/aosp-patch-ufs-ioctl.py" "$KERNEL_SRC"
 
+	log "移植 dm-default-key 与 fscrypt/f2fs skip 钩子（Android 元数据加密 /data）"
+	python3 "$ROOT/scripts/aosp-patch-dm-default-key.py" "$KERNEL_SRC"
+
 	log "接入 BakaSU 内核模块"
 	ln -sfn ../KernelSU/kernel "$KERNEL_SRC/drivers/kernelsu"
 	[ -f "$KERNEL_SRC/drivers/kernelsu/Kconfig" ] \
@@ -209,6 +212,9 @@ stage_config() {
 	require_y CONFIG_DMABUF_HEAPS_CMA
 	require_y CONFIG_DM_VERITY
 	require_y CONFIG_DM_CRYPT
+	require_y CONFIG_DM_DEFAULT_KEY
+	require_y CONFIG_QCOM_INLINE_CRYPTO_ENGINE
+	require_y CONFIG_BLK_INLINE_ENCRYPTION
 	require_y CONFIG_FS_ENCRYPTION
 	require_y CONFIG_F2FS_FS
 	require_y CONFIG_EROFS_FS

@@ -49,6 +49,7 @@ install_src drivers/misc/dagu_ion_compat.c
 install_src drivers/misc/dagu_ion_compat.h
 install_src drivers/misc/dagu_qseecom_compat.c
 install_src drivers/misc/dagu-compat/Kconfig
+install_src drivers/md/dm-default-key.c
 install_src drivers/gpu/drm/msm/msm_fbdev.c
 install_src drivers/gpu/drm/msm/msm_gpu_resources_sysfs.c
 install_src drivers/media/i2c/imx596-dagu.c
