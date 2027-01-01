@@ -113,6 +113,26 @@ overlay 有大量针对下游（4.19）节点的 `__fixups__`，而我们的主�
   让 ramoops 直接存明文；`PSTORE_DEFAULT_KMSG_BYTES` 受 `CONFIG_EXPERT`
   保护保持 10240（kmsg_dump_get_buffer 存的是日志尾部 10 KB，足够看崩溃点）。
 
+
+#### 第五次（15:16，包 `20270101_065341`，关闭 pstore 压缩）
+
+现象与第四次相同（企鹅 + 滚屏一闪而过重启），且 `/sys/fs/pstore` 里
+**完全没有文件**。原因：Linux 7.0 的 ramoops kmsg 头写的是
+`====<sec>.<usec>-D\n`（或 `-C`），4.19 recovery ROM 的 pstore/ram 只认
+旧格式 `====<sec>.<usec>\n`，解析失败后会把 dmesg 记录 zap 掉。
+
+修复（`f9d1a6d`）：
+1. `scripts/aosp-patch-pstore.py`：在 source 阶段把 7.0
+   `fs/pstore/ram.c` 改成对未压缩记录输出旧式头（7.0 自己的 reader
+   两种格式都认）；
+2. `aosp-prepare-boot.py`：给 ramoops DT 节点加 `max-reason = <5>`，
+   让 SHUTDOWN/EMERG 也触发 dump（默认只有 OOPS/PANIC）；
+3. AK3 cmdline 追加 `printk.always_kmsg_dump=1`。
+构建 run `53106183317`（artifact `dagu-aosp-7.0-bakasu-ak3-14`），包
+`AnyKernel3_dagu_aosp_7.0_bakasu_20270101_072424.zip`，SHA-256
+`27f071e463d71aa0b5a215efa1d08f89c779d866a46d1bbcb35f9278e6a320e3`；
+已确认 DTB ramoops 节点 `max-reason=(5)`。
+
 > 若这次仍无法启动：恢复三个分区后，确认日志里是否出现
 > `DTBO backup:` 以及 AK3 是否真的执行了 `flash_generic dtbo`（会打印
 > `/dev/block/by-name/dtbo_b`）；以及 root 下 `cat /proc/cmdline` 里
