@@ -93,8 +93,8 @@ static LIST_HEAD(dagu_ion_buffers);
 static DEFINE_MUTEX(dagu_ion_lock);
 static struct device *dagu_ion_dev;
 
-static int dagu_ion_map_dma_buf(struct dma_buf_attachment *attach,
-				enum dma_data_direction dir)
+static struct sg_table *dagu_ion_map_dma_buf(struct dma_buf_attachment *attach,
+					     enum dma_data_direction dir)
 {
 	struct dagu_ion_buffer *buf = attach->dmabuf->priv;
 	struct scatterlist *sgl = buf->sg.sgl;
@@ -103,7 +103,7 @@ static int dagu_ion_map_dma_buf(struct dma_buf_attachment *attach,
 	sgl->length = buf->size;
 	sg_dma_address(sgl) = buf->phys;
 	sg_dma_len(sgl) = buf->size;
-	return 0;
+	return &buf->sg;
 }
 
 static void dagu_ion_unmap_dma_buf(struct dma_buf_attachment *attach,
