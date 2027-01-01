@@ -180,6 +180,7 @@ struct qs_client {
 	struct dma_buf *sb;
 	bool sb_set;
 	u64 sb_uva;
+	phys_addr_t sb_phys;
 	size_t sb_size;
 };
 
@@ -661,14 +662,15 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		c->sb = dmabuf;
 		c->sb_set = true;
 		c->sb_uva = (u64)(uintptr_t)req.virt_sb_base;
+		c->sb_phys = info.phys;
 		c->sb_size = req.sb_len ? req.sb_len : info.size;
-		pr_debug("qseecom: SET_MEM_PARAM fd=%d uva=%llx len=%zu\n",
-			 req.ifd_data_fd, c->sb_uva, c->sb_size);
+		pr_info("qseecom: SET_MEM_PARAM fd=%d uva=%llx phys=%pa len=%zu\n",
+			 req.ifd_data_fd, c->sb_uva, &c->sb_phys, c->sb_size);
 		return 0;
 	}
 	case QSEECOM_IOCTL_SEND_CMD_REQ: {
 		struct qseecom_send_cmd_req req;
-		void *req_buf = NULL, *rsp_buf = NULL;
+		u64 req_uva, rsp_uva, sb_end;
 		phys_addr_t req_phys, rsp_phys;
 		u64 args[5], res[3] = {};
 
@@ -678,31 +680,39 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			pr_err("qseecom: SEND_CMD without loaded app\n");
 			return -EINVAL;
 		}
+		if (!c->sb_set || !c->sb_uva || !c->sb_phys || !c->sb_size) {
+			pr_err("qseecom: SEND_CMD without shared buffer\n");
+			return -EINVAL;
+		}
 		if (!req.cmd_req_len || !req.resp_len || !req.cmd_req_buf ||
-		    !req.resp_buf)
+		    !req.resp_buf) {
+			pr_err("qseecom: SEND_CMD bad buffer/len\n");
 			return -EINVAL;
-		if (req.cmd_req_len > SZ_4M || req.resp_len > SZ_4M)
+		}
+		if ((u64)req.cmd_req_len + req.resp_len > c->sb_size) {
+			pr_err("qseecom: SEND_CMD len %u+%u > sb %zu\n",
+			       req.cmd_req_len, req.resp_len, c->sb_size);
+			return -ENOMEM;
+		}
+		/*
+		 * Legacy libQSEEComAPI places both command and response buffers
+		 * inside the ION shared buffer registered by SET_MEM_PARAM; the
+		 * downstream driver converts the user virtual pointers to
+		 * sb_phys + offset (the TZ keymaster app validates them against
+		 * its registered shared buffer).  Do the same here instead of
+		 * bouncing through separate tzmem buffers.
+		 */
+		req_uva = (u64)(uintptr_t)req.cmd_req_buf;
+		rsp_uva = (u64)(uintptr_t)req.resp_buf;
+		sb_end = c->sb_uva + c->sb_size;
+		if (req_uva < c->sb_uva || req_uva + req.cmd_req_len > sb_end ||
+		    rsp_uva < c->sb_uva || rsp_uva + req.resp_len > sb_end) {
+			pr_err("qseecom: SEND_CMD buffer outside sb (uva %llx/%llx sb %llx+%zu)\n",
+			       req_uva, rsp_uva, c->sb_uva, c->sb_size);
 			return -EINVAL;
-
-		req_buf = qcom_tzmem_alloc(qs_pool,
-					   PAGE_ALIGN(req.cmd_req_len),
-					   GFP_KERNEL);
-		rsp_buf = qcom_tzmem_alloc(qs_pool,
-					   PAGE_ALIGN(req.resp_len),
-					   GFP_KERNEL);
-		if (!req_buf || !rsp_buf) {
-			ret = -ENOMEM;
-			goto send_out;
 		}
-		if (copy_from_user(req_buf, req.cmd_req_buf,
-				   req.cmd_req_len)) {
-			ret = -EFAULT;
-			goto send_out;
-		}
-		memset(rsp_buf, 0, req.resp_len);
-		wmb();
-		req_phys = qcom_tzmem_to_phys(req_buf);
-		rsp_phys = qcom_tzmem_to_phys(rsp_buf);
+		req_phys = c->sb_phys + (req_uva - c->sb_uva);
+		rsp_phys = c->sb_phys + (rsp_uva - c->sb_uva);
 
 		args[0] = c->app_id;
 		args[1] = req_phys;
@@ -715,24 +725,17 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 					   DAGU_SCM_VAL, DAGU_SCM_RW,
 					   DAGU_SCM_VAL),
 			     args, 5, res);
-		mb();
 		if (ret) {
 			pr_err("qseecom: SEND_CMD smc failed: %ld (app %u)\n",
 			       ret, c->app_id);
-		} else if (res[0] != QSEOS_RESULT_SUCCESS) {
+			return ret;
+		}
+		if (res[0] != QSEOS_RESULT_SUCCESS) {
 			pr_err("qseecom: SEND_CMD app %u rejected: result=%llu\n",
 			       c->app_id, res[0]);
-			ret = -EIO;
-		} else if (copy_to_user(req.resp_buf, rsp_buf,
-					req.resp_len)) {
-			ret = -EFAULT;
+			return -EIO;
 		}
-send_out:
-		if (rsp_buf)
-			qcom_tzmem_free(rsp_buf);
-		if (req_buf)
-			qcom_tzmem_free(req_buf);
-		return ret ? ret : 0;
+		return 0;
 	}
 	case QSEECOM_IOCTL_PERF_ENABLE_REQ:
 	case QSEECOM_IOCTL_PERF_DISABLE_REQ:
