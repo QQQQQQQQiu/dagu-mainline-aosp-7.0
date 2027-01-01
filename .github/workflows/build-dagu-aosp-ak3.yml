@@ -68,19 +68,19 @@ jobs:
             dagu-aosp-7.0-ccache-
 
       - name: Fetch Linux 7.0 source and BakaSU
-        run: ./linux-mainline/scripts/aosp-build.sh fetch
+        run: bash ./linux-mainline/scripts/aosp-build.sh fetch
 
       - name: Apply dagu DTS/overlays and BakaSU manual hooks
-        run: ./linux-mainline/scripts/aosp-build.sh source
+        run: bash ./linux-mainline/scripts/aosp-build.sh source
 
       - name: Configure AOSP kernel
-        run: ./linux-mainline/scripts/aosp-build.sh config
+        run: bash ./linux-mainline/scripts/aosp-build.sh config
 
       - name: Build kernel Image and DTB
-        run: ./linux-mainline/scripts/aosp-build.sh kernel
+        run: bash ./linux-mainline/scripts/aosp-build.sh kernel
 
       - name: Pack AnyKernel3 zip
-        run: ./linux-mainline/scripts/aosp-build.sh pack
+        run: bash ./linux-mainline/scripts/aosp-build.sh pack
 
       - name: Upload AnyKernel3 artifacts
         uses: actions/upload-artifact@v4
