@@ -109,6 +109,9 @@ stage_source() {
 	log "移植 dm-default-key 与 fscrypt/f2fs skip 钩子（Android 元数据加密 /data）"
 	python3 "$ROOT/scripts/aosp-patch-dm-default-key.py" "$KERNEL_SRC"
 
+	log "适配 SM8250 TZ ES CE_TYPE ICE 密钥编程（wrappedkey_v0 硬件包裹密钥）"
+	python3 "$ROOT/scripts/aosp-patch-ice-legacy.py" "$KERNEL_SRC"
+
 	log "接入 BakaSU 内核模块"
 	ln -sfn ../KernelSU/kernel "$KERNEL_SRC/drivers/kernelsu"
 	[ -f "$KERNEL_SRC/drivers/kernelsu/Kconfig" ] \

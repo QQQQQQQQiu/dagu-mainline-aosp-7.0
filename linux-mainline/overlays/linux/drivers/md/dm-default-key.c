@@ -5,6 +5,7 @@
 
 #include <linux/blk-crypto.h>
 #include <linux/device-mapper.h>
+#include <linux/hex.h>
 #include <linux/module.h>
 
 #define DM_MSG_PREFIX		"default-key"
@@ -160,7 +161,7 @@ static int default_key_ctr(struct dm_target *ti, unsigned int argc, char **argv)
 		return -ENOMEM;
 	}
 	ti->private = dkc;
-	dkc->key_type = BLK_CRYPTO_KEY_TYPE_STANDARD;
+	dkc->key_type = BLK_CRYPTO_KEY_TYPE_RAW;
 
 	/* <cipher> */
 	dkc->cipher_string = kstrdup(argv[0], GFP_KERNEL);
