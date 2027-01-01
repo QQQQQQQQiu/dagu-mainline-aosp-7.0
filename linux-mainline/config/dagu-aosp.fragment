@@ -50,6 +50,9 @@ CONFIG_DM_VERITY_FEC=y
 CONFIG_FS_ENCRYPTION=y
 CONFIG_FS_ENCRYPTION_INLINE_CRYPT=y
 CONFIG_BLK_INLINE_ENCRYPTION=y
+# Allow blk-crypto (fscrypt inline encryption) to fall back to crypto API
+# when the UFS controller has no usable inline crypto engine.
+CONFIG_BLK_INLINE_ENCRYPTION_FALLBACK=y
 CONFIG_CRYPTO_XTS=y
 CONFIG_CRYPTO_CTS=y
 CONFIG_CRYPTO_ESSIV=y
@@ -96,9 +99,11 @@ CONFIG_SECCOMP_FILTER=y
 CONFIG_IO_URING=y
 CONFIG_AIO=y
 CONFIG_ZRAM=y
+# Linux 7.0 renamed the zram compressor configs: select the backend first,
+# then the default compressor choice; old ZRAM_DEF_COMP_LZ4 alone was ignored.
+CONFIG_ZRAM_BACKEND_LZ4=y
 CONFIG_ZRAM_DEF_COMP_LZ4=y
 CONFIG_CRYPTO_LZ4=y
-CONFIG_CRYPTO_LZO=y
 
 # ---- Android USB gadget: FunctionFS (adbd / MTP via configfs) ----
 CONFIG_USB_F_FS=y
