@@ -127,6 +127,11 @@ CONFIG_CRYPTO_LZ4=y
 CONFIG_USB_F_FS=y
 CONFIG_USB_CONFIGFS_F_HID=y
 
+# ---- Vendor TEE / modem storage helpers ----
+# librpmb.so (loaded by vendor.qseecomd, Android 12 vendor) talks to UFS
+# RPMB through /dev/sg* (SG_IO).  Mainline leaves CHR_DEV_SG off by default.
+CONFIG_CHR_DEV_SG=y
+
 # ---- camera / venus: Linux V4L2 userspace only ----
 # dagu-display.fragment enables mainline CAMSS + sensors + venus by default.
 # AOSP uses its own vendor camera/media HALs, and the overlays' CAMSS call
