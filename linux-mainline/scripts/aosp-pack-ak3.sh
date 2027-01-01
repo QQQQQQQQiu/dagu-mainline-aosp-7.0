@@ -157,6 +157,15 @@ patch_cmdline "fw_devlink=" "fw_devlink=off";
 patch_cmdline "fw_devlink.sync_state=" "fw_devlink.sync_state=disabled";
 patch_cmdline "kpti=" "kpti=off";
 patch_cmdline "msm.dpu_use_virtual_planes=" "msm.dpu_use_virtual_planes=1";
+# Debug console: DRM_FBDEV_EMULATION + FRAMEBUFFER_CONSOLE are built in, so
+# console=tty0 + fbcon renders kernel/panic logs on the L81A panel (same
+# recipe as the verified Linux cmdline in scripts/build-bootimg.sh).
+# panic=30 keeps a panic trace on screen for 30s before the reset.
+patch_cmdline "console=tty0" "console=tty0";
+patch_cmdline "fbcon=" "fbcon=font:TER16x32";
+patch_cmdline "ignore_loglevel" "ignore_loglevel";
+patch_cmdline "loglevel=" "loglevel=8";
+patch_cmdline "panic=" "panic=30";
 echo "dagu vendor_boot cmdline: \$(grep '^cmdline=' "\$SPLITIMG/header")";
 
 write_boot;
