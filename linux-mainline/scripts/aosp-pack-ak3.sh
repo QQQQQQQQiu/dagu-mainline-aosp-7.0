@@ -163,8 +163,12 @@ patch_cmdline "msm.dpu_use_virtual_planes=" "msm.dpu_use_virtual_planes=1";
 # panic=30 keeps a panic trace on screen for 30s before the reset.
 patch_cmdline "console=tty0" "console=tty0";
 patch_cmdline "fbcon=" "fbcon=font:TER16x32";
-patch_cmdline "ignore_loglevel" "ignore_loglevel";
-patch_cmdline "loglevel=" "loglevel=8";
+# Keep the console at KERN_ERR/WARN: with ignore_loglevel the TWRP recovery
+# crash loop after a failed boot floods tty0 and overwrites the previous
+# boot's ramoops console record (our only post-mortem log channel).  The
+# dagu qseecom compat driver logs at KERN_ERR so its lines stay visible.
+sed -i -e 's/ ignore_loglevel//g' -e 's/^ignore_loglevel //' "\$SPLITIMG/header" 2>/dev/null || true;
+patch_cmdline "loglevel=" "loglevel=5";
 patch_cmdline "panic=" "panic=30";
 # Make sure pstore dumps on every kmsg_dump reason (SHUTDOWN/EMERG too),
 # independent of whether bootconfig passed the ROM's copy through.

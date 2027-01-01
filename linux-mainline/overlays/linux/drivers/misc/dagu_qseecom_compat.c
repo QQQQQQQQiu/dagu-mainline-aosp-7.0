@@ -136,9 +136,11 @@ struct qseecom_wipe_key_req {
 	_IOWR(DAGU_QSEECOM_IOC_MAGIC, 23, int)
 
 /* ---- TZ SMC ids (include/soc/qcom/qseecomi.h) ---- */
+#define TZ_OWNER_SIP		2
 #define TZ_OWNER_TZ_APPS	48
 #define TZ_OWNER_QSEE_OS	50
 #define TZ_SVC_APP_MGR		1
+#define TZ_SVC_INFO		6
 #define TZ_SVC_APP_ID_PLACEHOLDER 0
 
 #define TZ_CMD_APP_START	0x01
@@ -146,8 +148,20 @@ struct qseecom_wipe_key_req {
 #define TZ_CMD_APP_LOOKUP	0x03
 #define TZ_CMD_LOAD_SERVICES_IMAGE 0x07
 #define TZ_CMD_APP_SEND		0x01
+#define TZ_CMD_APP_SEND_WHITELIST 0x06
+#define TZ_CMD_INFO_GET_FEATURE_VERSION 0x03
+
+#define FEATURE_ID_WHITELIST	15
+#define MAKE_WHITELIST_VERSION(major, minor, patch) \
+	((((major) & 0x3ff) << 22) | (((minor) & 0x3ff) << 12) | \
+	 ((patch) & 0xfff))
+
+/* struct sglist_info[4] (struct sglist_info is two u32 fields) */
+#define SGLISTINFO_TABLE_SIZE	32
 
 #define QSEOS_RESULT_SUCCESS	0
+#define QSEOS_RESULT_INCOMPLETE	1
+#define QSEOS_RESULT_BLOCKED_ON_LISTENER 2
 #define QSEOS_SCM_RES_APP_ID	0xEE01
 #define QSEOS_VERSION_TZ	0x1402000
 
@@ -182,6 +196,9 @@ struct qs_client {
 	u64 sb_uva;
 	phys_addr_t sb_phys;
 	size_t sb_size;
+	/* sglistinfo table passed to TZ on the whitelist SEND_DATA command */
+	void *sg_tbl;
+	phys_addr_t sg_tbl_phys;
 };
 
 static LIST_HEAD(qs_apps);
@@ -189,6 +206,8 @@ static DEFINE_MUTEX(qs_lock);
 static struct qcom_tzmem_pool *qs_pool;
 static bool qs_cmnlib64_loaded;
 static bool qs_cmnlib32_loaded;
+static bool qs_whitelist_supported;
+static u32 qs_whitelist_version;
 static struct device *qs_dev;
 
 static int qs_scm(u32 owner, u32 svc, u32 cmd, u32 arginfo,
@@ -196,6 +215,75 @@ static int qs_scm(u32 owner, u32 svc, u32 cmd, u32 arginfo,
 {
 	return qcom_scm_qseecom_raw_call(owner, svc, cmd, arginfo, args,
 					 nargs, res);
+}
+
+/*
+ * Query a TZ "feature version" (TZ_OWNER_SIP / TZ_SVC_INFO / cmd 3).
+ * Downstream qseecom uses this with FEATURE_ID_WHITELIST to decide whether
+ * SEND_DATA must carry the sglistinfo table (QSEOS_CLIENT_SEND_DATA_COMMAND_
+ * WHITELIST, SMC cmd 0x06) instead of the legacy 5-argument form (cmd 0x01).
+ */
+static int qs_query_feature(u32 feature, u32 *version)
+{
+	u64 args[1] = { feature };
+	u64 res[3] = {};
+	int ret;
+
+	ret = qs_scm(TZ_OWNER_SIP, TZ_SVC_INFO,
+		     TZ_CMD_INFO_GET_FEATURE_VERSION,
+		     DAGU_SCM_ARGS(1, DAGU_SCM_VAL), args, 1, res);
+	if (ret) {
+		pr_warn("qseecom: feature %u query smc failed: %d\n",
+			feature, ret);
+		return ret;
+	}
+	*version = (u32)res[0];
+	pr_err("qseecom: feature %u version=0x%x (raw %llx/%llx/%llx)\n",
+		feature, *version, res[0], res[1], res[2]);
+	return 0;
+}
+
+static int qs_send_cmd_scm(struct qs_client *c, bool whitelist,
+			   phys_addr_t req_phys, u32 req_len,
+			   phys_addr_t rsp_phys, u32 rsp_len, u64 *res_out)
+{
+	u64 args[7];
+	u64 res[3] = {};
+	u32 arginfo;
+	unsigned int nargs;
+	int ret;
+
+	args[0] = c->app_id;
+	args[1] = req_phys;
+	args[2] = req_len;
+	args[3] = rsp_phys;
+	args[4] = rsp_len;
+	if (whitelist) {
+		args[5] = c->sg_tbl_phys;
+		args[6] = SGLISTINFO_TABLE_SIZE;
+		arginfo = DAGU_SCM_ARGS(7, DAGU_SCM_VAL, DAGU_SCM_RW,
+					DAGU_SCM_VAL, DAGU_SCM_RW,
+					DAGU_SCM_VAL, DAGU_SCM_RW,
+					DAGU_SCM_VAL);
+		nargs = 7;
+	} else {
+		arginfo = DAGU_SCM_ARGS(5, DAGU_SCM_VAL, DAGU_SCM_RW,
+					DAGU_SCM_VAL, DAGU_SCM_RW,
+					DAGU_SCM_VAL);
+		nargs = 5;
+	}
+	ret = qs_scm(TZ_OWNER_TZ_APPS, TZ_SVC_APP_ID_PLACEHOLDER,
+		     whitelist ? TZ_CMD_APP_SEND_WHITELIST : TZ_CMD_APP_SEND,
+		     arginfo, args, nargs, res);
+	res_out[0] = res[0];
+	res_out[1] = res[1];
+	res_out[2] = res[2];
+	pr_err("qseecom: SEND_CMD[%s] app=%u req=%pa+%u rsp=%pa+%u sg=%pa+%u smc_ret=%d res=%llu/%llx/%llx\n",
+		whitelist ? "wl" : "legacy", c->app_id,
+		&req_phys, req_len, &rsp_phys, rsp_len,
+		&c->sg_tbl_phys, whitelist ? (u32)SGLISTINFO_TABLE_SIZE : 0,
+		ret, res[0], res[1], res[2]);
+	return ret;
 }
 
 static int qs_read_file(const char *path, void **out, size_t *out_size)
@@ -361,7 +449,7 @@ static int qs_load_service_image(const char *name)
 		     TZ_CMD_LOAD_SERVICES_IMAGE,
 		     DAGU_SCM_ARGS(3, DAGU_SCM_VAL, DAGU_SCM_VAL, DAGU_SCM_VAL),
 		     args, 3, res);
-	pr_info("qseecom: load service %s (%zu bytes, mdt %zu) ret=%d result=%llu type=%llx data=%llx\n",
+	pr_err("qseecom: load service %s (%zu bytes, mdt %zu) ret=%d result=%llu type=%llx data=%llx\n",
 		name, total, mdt_len, ret, res[0], res[1], res[2]);
 	if (!ret && res[0] != QSEOS_RESULT_SUCCESS)
 		ret = -EIO;
@@ -396,7 +484,7 @@ static int qs_app_lookup_scm(const char *name, u32 *app_id)
 		     DAGU_SCM_ARGS(2, DAGU_SCM_RW, DAGU_SCM_VAL),
 		     args, 2, res);
 	qcom_tzmem_free(tzbuf);
-	pr_info("qseecom: APP_LOOKUP '%s' (len %zu) ret=%d result=%llu type=%llx data=%llx\n",
+	pr_err("qseecom: APP_LOOKUP '%s' (len %zu) ret=%d result=%llu type=%llx data=%llx\n",
 		name, len, ret, res[0], res[1], res[2]);
 	if (ret)
 		return ret;
@@ -454,7 +542,7 @@ static int qs_load_app_image(const struct qseecom_load_img_req *req, u32 *app_id
 		     DAGU_SCM_ARGS(3, DAGU_SCM_VAL, DAGU_SCM_VAL, DAGU_SCM_VAL),
 		     args, 3, res);
 	qcom_tzmem_free(tzbuf);
-	pr_info("qseecom: APP_START %s (%u bytes) ret=%d result=%llu type=%llx data=%llx\n",
+	pr_err("qseecom: APP_START %s (%u bytes) ret=%d result=%llu type=%llx data=%llx\n",
 		req->img_name, req->img_len, ret, res[0], res[1], res[2]);
 	if (ret)
 		return ret;
@@ -472,7 +560,7 @@ static int qs_unload_app_image(u32 app_id)
 
 	ret = qs_scm(TZ_OWNER_QSEE_OS, TZ_SVC_APP_MGR, TZ_CMD_APP_SHUTDOWN,
 		     DAGU_SCM_ARGS(1, DAGU_SCM_VAL), args, 1, res);
-	pr_info("qseecom: APP_SHUTDOWN id=%u ret=%d result=%llu\n",
+	pr_err("qseecom: APP_SHUTDOWN id=%u ret=%d result=%llu\n",
 		app_id, ret, res[0]);
 	return ret;
 }
@@ -533,7 +621,7 @@ static int qs_do_load_app(struct qs_client *c, struct qseecom_load_img_req *req)
 	c->app_id = app_id;
 	c->arch = req->app_arch;
 	strscpy(c->name, app->name, sizeof(c->name));
-	pr_info("qseecom: loaded app %s id=%u arch=%u\n",
+	pr_err("qseecom: loaded app %s id=%u arch=%u\n",
 		app->name, app->app_id, app->arch);
 	return 0;
 }
@@ -623,7 +711,7 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			c->arch = req.app_arch;
 			strscpy(c->name, req.app_name, sizeof(c->name));
 		}
-		pr_info("qseecom: APP_LOADED_QUERY '%s' -> app_id=%u arch=%u\n",
+		pr_err("qseecom: APP_LOADED_QUERY '%s' -> app_id=%u arch=%u\n",
 			req.app_name, app_id, req.app_arch);
 		if (copy_to_user(argp, &req, sizeof(req)))
 			return -EFAULT;
@@ -664,7 +752,7 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		c->sb_uva = (u64)(uintptr_t)req.virt_sb_base;
 		c->sb_phys = info.phys;
 		c->sb_size = req.sb_len ? req.sb_len : info.size;
-		pr_info("qseecom: SET_MEM_PARAM fd=%d uva=%llx phys=%pa len=%zu\n",
+		pr_err("qseecom: SET_MEM_PARAM fd=%d uva=%llx phys=%pa len=%zu\n",
 			 req.ifd_data_fd, c->sb_uva, &c->sb_phys, c->sb_size);
 		return 0;
 	}
@@ -672,7 +760,8 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		struct qseecom_send_cmd_req req;
 		u64 req_uva, rsp_uva, sb_end;
 		phys_addr_t req_phys, rsp_phys;
-		u64 args[5], res[3] = {};
+		u64 res[3] = {}, res2[3] = {};
+		bool wl;
 
 		if (copy_from_user(&req, argp, sizeof(req)))
 			return -EFAULT;
@@ -714,28 +803,59 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		req_phys = c->sb_phys + (req_uva - c->sb_uva);
 		rsp_phys = c->sb_phys + (rsp_uva - c->sb_uva);
 
-		args[0] = c->app_id;
-		args[1] = req_phys;
-		args[2] = req.cmd_req_len;
-		args[3] = rsp_phys;
-		args[4] = req.resp_len;
-		ret = qs_scm(TZ_OWNER_TZ_APPS, TZ_SVC_APP_ID_PLACEHOLDER,
-			     TZ_CMD_APP_SEND,
-			     DAGU_SCM_ARGS(5, DAGU_SCM_VAL, DAGU_SCM_RW,
-					   DAGU_SCM_VAL, DAGU_SCM_RW,
-					   DAGU_SCM_VAL),
-			     args, 5, res);
-		if (ret) {
-			pr_err("qseecom: SEND_CMD smc failed: %ld (app %u)\n",
-			       ret, c->app_id);
-			return ret;
+		/*
+		 * The whitelist SEND_DATA command takes an extra sglistinfo
+		 * table in TZ memory (zeroed for plain send_cmd, exactly like
+		 * downstream qseecom).  Allocate it lazily per client.
+		 */
+		if (!c->sg_tbl) {
+			c->sg_tbl = qcom_tzmem_alloc(qs_pool, SGLISTINFO_TABLE_SIZE,
+						     GFP_KERNEL);
+			if (c->sg_tbl) {
+				memset(c->sg_tbl, 0, PAGE_SIZE);
+				c->sg_tbl_phys = qcom_tzmem_to_phys(c->sg_tbl);
+			}
 		}
-		if (res[0] != QSEOS_RESULT_SUCCESS) {
-			pr_err("qseecom: SEND_CMD app %u rejected: result=%llu\n",
-			       c->app_id, res[0]);
+		if (!c->sg_tbl || !c->sg_tbl_phys)
+			pr_warn("qseecom: SEND_CMD no sglistinfo table\n");
+
+		wl = qs_whitelist_supported && c->sg_tbl;
+		ret = qs_send_cmd_scm(c, wl, req_phys, req.cmd_req_len,
+				      rsp_phys, req.resp_len, res);
+		if (!ret && res[0] == QSEOS_RESULT_SUCCESS)
+			return 0;
+
+		if ((!ret && res[0] == QSEOS_RESULT_INCOMPLETE) ||
+		    (!ret && res[0] == QSEOS_RESULT_BLOCKED_ON_LISTENER)) {
+			pr_err("qseecom: SEND_CMD app %u incomplete/blocked (res=%llu data=%llx)\n",
+			       c->app_id, res[0], res[2]);
 			return -EIO;
 		}
-		return 0;
+
+		/*
+		 * TZ rejected the command form.  Whether a given QSEE build
+		 * expects the whitelist or the legacy SEND_DATA command is a
+		 * property of the TZ firmware, so probe the other form once
+		 * and remember which one the TEE accepts.
+		 */
+		pr_warn("qseecom: SEND_CMD %s rejected (smc=%ld res=%llu), trying %s\n",
+			wl ? "whitelist" : "legacy", ret, res[0],
+			wl ? "legacy" : "whitelist");
+		if (wl || c->sg_tbl) {
+			ret = qs_send_cmd_scm(c, !wl, req_phys,
+					      req.cmd_req_len, rsp_phys,
+					      req.resp_len, res2);
+			if (!ret && res2[0] == QSEOS_RESULT_SUCCESS) {
+				qs_whitelist_supported = !wl;
+				pr_err("qseecom: SEND_CMD switched to %s command\n",
+					wl ? "legacy" : "whitelist");
+				return 0;
+			}
+			pr_err("qseecom: SEND_CMD %s also failed (smc=%ld res=%llu/%llx/%llx)\n",
+			       wl ? "legacy" : "whitelist", ret, res2[0],
+			       res2[1], res2[2]);
+		}
+		return -EIO;
 	}
 	case QSEECOM_IOCTL_PERF_ENABLE_REQ:
 	case QSEECOM_IOCTL_PERF_DISABLE_REQ:
@@ -783,6 +903,8 @@ static int qs_release(struct inode *inode, struct file *filp)
 
 	if (!c)
 		return 0;
+	if (c->sg_tbl)
+		qcom_tzmem_free(c->sg_tbl);
 	if (c->sb)
 		dma_buf_put(c->sb);
 	kfree(c);
@@ -823,12 +945,18 @@ static int dagu_qseecom_probe(struct platform_device *pdev)
 	if (IS_ERR(qs_pool))
 		return PTR_ERR(qs_pool);
 
+	if (!qs_query_feature(FEATURE_ID_WHITELIST, &qs_whitelist_version) &&
+	    qs_whitelist_version >= MAKE_WHITELIST_VERSION(1, 0, 0))
+		qs_whitelist_supported = true;
+	dev_err(qs_dev, "whitelist SEND_DATA: supported=%d (feature 0x%x)\n",
+		 qs_whitelist_supported, qs_whitelist_version);
+
 	ret = misc_register(&qs_misc);
 	if (ret) {
 		dev_err(qs_dev, "misc_register(/dev/qseecom) failed: %d\n", ret);
 		return ret;
 	}
-	dev_info(qs_dev, "dagu legacy /dev/qseecom compatibility ready\n");
+	dev_err(qs_dev, "dagu legacy /dev/qseecom compatibility ready\n");
 	return 0;
 }
 
