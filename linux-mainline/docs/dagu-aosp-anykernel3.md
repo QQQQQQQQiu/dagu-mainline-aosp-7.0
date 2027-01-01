@@ -213,6 +213,26 @@ init/ueventd 日志，说明 30s 看门狗复位已解决。照片中暴露的�
 已验证 DTB 含 `dwc3@a600000` 且无 `usb@a600000`，配置含
 BOOT_CONFIG/FORCE。
 
+
+#### 第九次（17:15，包 `20270101_085651`）—— 稳定日志其实来自 recovery 模式
+
+用户说明"要像进 recovery 一样按音量+才能看到稳定跑码"：照片里出现
+`init: processing action ... from (/init.recovery.usb.rc)`，即这些稳定日志
+是 **recovery ramdisk + 主线内核**，正常开机仍是"闪屏跑码→黑屏→fastboot"。
+
+照片中 UDC 仍然报 `UDC core: g1: couldn't find an available UDC or it's busy`：
+原因是 `dagu.fragment` 为 Linux ramdisk 控制台内置了 `CONFIG_USB_G_SERIAL=y`，
+这个 legacy gadget 在启动时就绑定第一个 UDC，Android/recovery 的 configfs
+自然拿不到（"... or it's busy"）。recovery 里
+`qcom/a650_sqe.fw` 仍 -2 属预期（recovery 未挂载
+`/vendor/firmware_mnt`，正常开机才会用到该路径）。
+
+修复（`5cf2732`）：AOSP fragment 设置 `# CONFIG_USB_G_SERIAL is not set`
+并在构建校验里断言，让 configfs 能接管 UDC（预期 recovery/正常开机都会
+出现 adb）。构建 run `53118737957`（artifact `dagu-aosp-7.0-bakasu-ak3-18`），
+包 `AnyKernel3_dagu_aosp_7.0_bakasu_20270101_093421.zip`，SHA-256
+`655c2e5f10a40e48948ddd6e1ab7374a7b42f4914f3f262ffd4a511484bbed7d`。
+
 > 为适配 fresh v7.0 树，本 fork 对上游重叠补丁做了两处兼容处理：
 > `scripts/aosp-prepatch.py` 预先应用 `apply-overlays.sh` 中顺序靠后的
 > VFE 提频补丁（上游脚本先检查其结果）；`apply-overlays.sh` 中
