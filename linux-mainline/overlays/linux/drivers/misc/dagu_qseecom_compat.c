@@ -195,6 +195,7 @@ struct qs_client {
 	bool sb_set;
 	u64 sb_uva;
 	phys_addr_t sb_phys;
+	void *sb_vaddr;
 	size_t sb_size;
 	/* sglistinfo table passed to TZ on the whitelist SEND_DATA command */
 	void *sg_tbl;
@@ -751,6 +752,7 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		c->sb_set = true;
 		c->sb_uva = (u64)(uintptr_t)req.virt_sb_base;
 		c->sb_phys = info.phys;
+		c->sb_vaddr = info.vaddr;
 		c->sb_size = req.sb_len ? req.sb_len : info.size;
 		pr_err("qseecom: SET_MEM_PARAM fd=%d uva=%llx phys=%pa len=%zu\n",
 			 req.ifd_data_fd, c->sb_uva, &c->sb_phys, c->sb_size);
@@ -820,8 +822,22 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			pr_warn("qseecom: SEND_CMD no sglistinfo table\n");
 
 		wl = qs_whitelist_supported && c->sg_tbl;
+		{
+			const u32 *rw = (const u32 *)((u8 *)c->sb_vaddr +
+					(req_uva - c->sb_uva));
+			pr_err("qseecom: SEND_CMD req words: %08x %08x %08x %08x %08x %08x %08x %08x\n",
+			       rw[0], rw[1], rw[2], rw[3], rw[4], rw[5], rw[6],
+			       rw[7]);
+		}
 		ret = qs_send_cmd_scm(c, wl, req_phys, req.cmd_req_len,
 				      rsp_phys, req.resp_len, res);
+		{
+			const u32 *ww = (const u32 *)((u8 *)c->sb_vaddr +
+					(rsp_uva - c->sb_uva));
+			pr_err("qseecom: SEND_CMD rsp words: %08x %08x %08x %08x %08x %08x %08x %08x\n",
+			       ww[0], ww[1], ww[2], ww[3], ww[4], ww[5], ww[6],
+			       ww[7]);
+		}
 		if (!ret && res[0] == QSEOS_RESULT_SUCCESS)
 			return 0;
 

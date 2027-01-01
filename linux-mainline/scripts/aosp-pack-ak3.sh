@@ -169,6 +169,7 @@ patch_cmdline "fbcon=" "fbcon=font:TER16x32";
 # dagu qseecom compat driver logs at KERN_ERR so its lines stay visible.
 sed -i -e 's/ ignore_loglevel//g' -e 's/^ignore_loglevel //' "\$SPLITIMG/header" 2>/dev/null || true;
 patch_cmdline "loglevel=" "loglevel=5";
+patch_cmdline "audit=" "audit=0";
 patch_cmdline "panic=" "panic=30";
 # Make sure pstore dumps on every kmsg_dump reason (SHUTDOWN/EMERG too),
 # independent of whether bootconfig passed the ROM's copy through.
