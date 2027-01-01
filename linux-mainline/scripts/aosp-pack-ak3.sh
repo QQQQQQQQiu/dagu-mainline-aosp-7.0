@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# ============================================================================
+# Build an AnyKernel3 zip for Xiaomi Pad 5 Pro 12.4 (dagu) AOSP Android 15
+# from the Linux 7.0 + BakaSU kernel Image and DTB.
+#
+# The zip:
+#   * replaces the boot partition kernel with the prepared raw Image
+#   * replaces the vendor_boot DTB with the prepared dagu DTB
+#   * keeps the ROM's boot/vendor_boot ramdisks and cmdline untouched
+#
+# AnyKernel3 is pinned to a known commit.  Output goes to:
+#   $DAGU_AOSP_WORK/dist/AnyKernel3_dagu_aosp_7.0_bakasu_<timestamp>.zip
+# ============================================================================
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/env.sh
+source "$ROOT/scripts/env.sh"
+
+KERNEL_TAG="${KERNEL_TAG:-v7.0}"
+KERNEL_VER="${KERNEL_TAG#v}"
+WORK="${DAGU_AOSP_WORK:-$ROOT/out/aosp}"
+DIST="$WORK/dist"
+AK3_COMMIT="${AK3_COMMIT:-41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1}"
+AK3_URL="${AK3_URL:-https://github.com/osm0sis/AnyKernel3.git}"
+AK3_WORK="$WORK/anykernel3"
+BAKASU_COMMIT="${BAKASU_COMMIT:-e2a78aaaa089afe856797f5606aef766834a5ef3}"
+
+log() { echo "==> $*"; }
+die() { echo "错误: $*" >&2; exit 1; }
+
+[ -f "$DIST/Image" ] || die "缺少 $DIST/Image"
+[ -f "$DIST/$DTB_NAME" ] || die "缺少 $DIST/$DTB_NAME"
+
+log "预处理 boot Image 与 DTB（ABL text_offset / msm-id / board-id）"
+python3 "$ROOT/scripts/aosp-prepare-boot.py" \
+	--image "$DIST/Image" \
+	--dtb "$DIST/$DTB_NAME" \
+	--outdir "$DIST/prepared"
+
+log "获取 AnyKernel3 @ ${AK3_COMMIT}"
+if [ ! -f "$AK3_WORK/tools/ak3-core.sh" ]; then
+	rm -rf "$AK3_WORK"
+	mkdir -p "$AK3_WORK"
+	git -C "$AK3_WORK" init -q
+	git -C "$AK3_WORK" remote add origin "$AK3_URL"
+	git -C "$AK3_WORK" fetch -q --depth 1 origin "$AK3_COMMIT"
+	git -C "$AK3_WORK" checkout -q FETCH_HEAD
+else
+	log "复用已缓存的 AnyKernel3: $AK3_WORK"
+fi
+
+cat > "$AK3_WORK/anykernel.sh" <<EOF
+### AnyKernel3 Ramdisk Mod Script for Xiaomi Pad 5 Pro 12.4 (dagu)
+### Kernel: Linux ${KERNEL_VER}.0-dagu-aosp (mainline dagu) + BakaSU ${BAKASU_COMMIT:0:8}
+
+### AnyKernel setup
+properties() { '
+kernel.string=Dagu AOSP Linux ${KERNEL_VER} + BakaSU
+do.devicecheck=1
+do.modules=0
+do.systemless=0
+do.cleanup=1
+do.cleanuponabort=0
+device.name1=dagu
+device.name2=22081281AC
+device.name3=
+device.name4=
+device.name5=
+supported.versions=
+supported.patchlevels=
+supported.vendorpatchlevels=
+'; } # end properties
+
+### AnyKernel install
+## boot files attributes
+boot_attributes() {
+set_perm_recursive 0 0 755 644 \$RAMDISK/*;
+set_perm_recursive 0 0 750 750 \$RAMDISK/init* \$RAMDISK/sbin;
+} # end attributes
+
+# boot (kernel) shell variables
+BLOCK=boot;
+IS_SLOT_DEVICE=1;
+RAMDISK_COMPRESSION=auto;
+PATCH_VBMETA_FLAG=auto;
+
+# import functions/variables and setup patching - see for reference (DO NOT REMOVE)
+. tools/ak3-core.sh;
+
+# boot install: replace kernel in boot partition, keep ROM ramdisk/root patches
+dump_boot;
+write_boot;
+
+# vendor_boot (DTB) shell variables
+BLOCK=vendor_boot;
+IS_SLOT_DEVICE=1;
+RAMDISK_COMPRESSION=auto;
+PATCH_VBMETA_FLAG=auto;
+
+# switch to the vendor_boot partition detected by the automatic AK3 split
+reset_ak;
+
+# vendor_boot install: replace DTB (vendor_boot-files/dtb), keep vendor ramdisk
+dump_boot;
+write_boot;
+EOF
+
+cp -f "$DIST/prepared/Image" "$AK3_WORK/Image"
+cp -f "$DIST/prepared/dtb" "$AK3_WORK/dtb"
+rm -rf "$AK3_WORK/ramdisk" "$AK3_WORK/patch" "$AK3_WORK/modules"
+
+TIMESTAMP="$(date -u +%Y%m%d_%H%M%S)"
+OUT="$DIST/AnyKernel3_dagu_aosp_${KERNEL_VER}_bakasu_${TIMESTAMP}.zip"
+rm -f "$OUT"
+(
+	cd "$AK3_WORK"
+	zip -q -r9 "$OUT" META-INF tools anykernel.sh Image dtb -x '*.git*'
+)
+(
+	cd "$DIST"
+	sha256sum "$(basename "$OUT")" > "$(basename "$OUT").sha256"
+)
+
+log "校验 AnyKernel3 zip 结构"
+python3 - "$OUT" <<'PY'
+import sys, zipfile
+from pathlib import Path
+z = zipfile.ZipFile(sys.argv[1])
+names = set(z.namelist())
+for need in ("META-INF/com/google/android/update-binary", "tools/ak3-core.sh",
+             "anykernel.sh", "Image", "dtb"):
+    if need not in names:
+        raise SystemExit(f"error: zip missing {need}")
+ak = z.read("anykernel.sh").decode()
+for need in ("do.devicecheck=1", "device.name1=dagu", "BLOCK=boot;", "BLOCK=vendor_boot;"):
+    if need not in ak:
+        raise SystemExit(f"error: anykernel.sh missing {need!r}")
+img = z.read("Image")
+dtb = z.read("dtb")
+if img[56:60] != b"ARM\x64":
+    raise SystemExit("error: zip Image is not ARM64")
+if dtb[:4] != b"\xd0\x0d\xfe\xed":
+    raise SystemExit("error: zip dtb is not FDT")
+print(f"zip entries: {len(names)}")
+print(f"  anykernel.sh: {len(ak)} bytes")
+print(f"  Image: {len(img)} bytes (ARM64, prepared text_offset=0x80000)")
+print(f"  dtb:   {len(dtb)} bytes (FDT, msm-id/board-id patched)")
+for i in sorted(z.infolist(), key=lambda x: x.filename):
+    if i.filename in ("Image", "dtb", "anykernel.sh") or i.filename.startswith("META-INF/"):
+        print(f"  {i.file_size:>10}  {i.filename}")
+PY
+
+log "AnyKernel3 就绪: $OUT ($(du -h "$OUT" | cut -f1))"
+log "SHA-256: $(cut -d' ' -f1 "$OUT.sha256")"

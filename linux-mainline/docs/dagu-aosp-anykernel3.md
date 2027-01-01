@@ -1,0 +1,119 @@
+# dagu AOSP Android 15 + BakaSU（Linux 7.0 主线，AnyKernel3）
+
+本页说明如何把 `dagu-mainline-aosp-7.0` 的主线 Linux 7.0 dagu 硬件适配，
+打包成可刷入 AOSP Android 15 ROM 的 AnyKernel3 内核包（内置 BakaSU）。
+
+> 硬件侧直接复用 Huabin1010 已真机验证的 dagu 适配（L81A 120Hz DSC 面板、
+> Himax 触控、双 KTZ8866、双 BQ27Z561、BQ2597x / P9418 充电、CS35L41 音频、
+> Wi-Fi/BT、Adreno/Venus、摄像头、PS5169、Nanosic 键盘等），
+> 本仓库仅新增 Android 内核配置、BakaSU manual hooks 与 AnyKernel3 打包。
+
+## 一键构建（GitHub Actions）
+
+工作流：**Build Dagu AOSP 7.0 AK3 (BakaSU)**
+（`.github/workflows/build-dagu-aosp-ak3.yml`）
+
+- 推送 `main` 或手动 `workflow_dispatch` 触发；
+- 依赖 `gcc-aarch64-linux-gnu` + `ccache`；
+- 源码使用 Linux **v7.0** 官方 tarball（SHA-256 固定
+  `bb7f6d80b387c757b7d14bb93028fcb90f793c5c0d367736ee815a100b3891f0`）；
+- BakaSU 固定在提交 `e2a78aaaa089afe856797f5606aef766834a5ef3`；
+- AnyKernel3 固定在提交 `41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1`；
+- 产物 artifact 包含：
+  - `AnyKernel3_dagu_aosp_7.0_bakasu_<UTC时间>.zip` 及 `.sha256`
+  - `config-7.0.0-dagu-aosp`、`kernelrelease.txt`
+  - `Image`、`sm8250-xiaomi-dagu.dtb`、`prepared/SHA256SUMS.txt`
+
+## 本地构建
+
+```bash
+cd linux-mainline
+sudo ./scripts/setup-deps.sh          # 安装 gcc-aarch64-linux-gnu / pahole / fdtput 等
+./scripts/aosp-build.sh all           # fetch -> source -> config -> kernel -> pack
+```
+
+可分段运行便于排错：
+
+```bash
+./scripts/aosp-build.sh fetch
+./scripts/aosp-build.sh source        # apply-dts + apply-overlays + BakaSU + manual hooks
+./scripts/aosp-build.sh config        # arm64 defconfig + dagu 产品 fragments + dagu-aosp.fragment
+./scripts/aosp-build.sh kernel        # Image + sm8250-xiaomi-dagu.dtb
+./scripts/aosp-build.sh pack          # 生成 AnyKernel3 zip
+```
+
+常用环境变量：
+
+| 变量 | 默认 | 说明 |
+|------|------|------|
+| `DAGU_AOSP_WORK` | `linux-mainline/out/aosp` | 构建工作目录（dist 在其下） |
+| `DAGU_AOSP_CC` | `aarch64-linux-gnu-gcc` | 可设 `ccache aarch64-linux-gnu-gcc` |
+| `JOBS` | `nproc` | 并行任务数 |
+| `BAKASU_COMMIT` | 见上 | BakaSU 提交（默认已固定） |
+| `AK3_COMMIT` | 见上 | AnyKernel3 提交（默认已固定） |
+
+产物位置：`linux-mainline/out/aosp/dist/`。
+
+## 做了什么
+
+1. **硬件适配不变**：照常执行 `apply-dts.sh` 与 `apply-overlays.sh`，
+   使用 `dagu.fragment`、`dagu-usb.fragment`、`dagu-display.fragment`、
+   `dagu-geni-i2c/spi-experiment.fragment`、`dagu-net.fragment`、
+   `dagu-bpf.fragment`。
+2. **Android 配置**：最后合并 `config/dagu-aosp.fragment`，补齐
+   - Binder（`ANDROID_BINDER_IPC` / `BINDERFS` / `binder,hwbinder,vndbinder`）
+   - SELinux（`SECURITY_SELINUX`、`AUDIT`、`BPF_LSM`，默认 LSM 列表含 `selinux`）
+   - BakaSU：`KSU=y`、`KSU_MANUAL_HOOK=y`、`KALLSYMS_ALL=y`，关闭
+     `AUTO_SETUID_HOOK` / `AUTO_INITRC_HOOK`（Linux ≥ 6.8 必须手动）
+   - Android 图形/存储/内存：`SYNC_FILE`、`DMABUF_HEAPS`（system/CMA）、
+     `DM_VERITY`、`DM_CRYPT`、`FS_ENCRYPTION`（inline crypt）、
+     `F2FS`、`EROFS`（含压缩）、`FUSE`、`QUOTA`、`MEMCG`、`PSI`、
+     `CGROUP_BPF`、`ZRAM(LZ4)`、`SECCOMP_FILTER`、`IO_URING`
+   - USB gadget FunctionFS（`USB_CONFIGFS_F_FS`，adbd/MTP 走 configfs）
+3. **BakaSU manual hooks**（`scripts/aosp-bakasu-hooks.py`，幂等）：
+   - `fs/stat.c`：`newfstatat` / `newfstat` / `fstat64` / `fstatat64`
+   - `fs/exec.c`：Linux 7.0+ 的 `CLASS(bprm)` 版本 `do_execveat_common`
+     （把提前 `return` 改为 `goto out_ret`，确保 post-hook 总执行）
+   - `fs/open.c`（`faccessat`）、`kernel/reboot.c`（`reboot`）
+   - `fs/read_write.c`（`read`）、`kernel/sys.c`（`__sys_setresuid`）
+   - 静态 SELinux 导出因 `KALLSYMS_ALL=y` 跳过；编译期
+     `manual_hook_check.mk` 会检查每个 hook 是否存在
+4. **AnyKernel3**（`scripts/aosp-pack-ak3.sh`）：
+   - `Image` 按板子 ABL 需要预处理为 `text_offset=0x80000` 布局并清零内嵌
+     FDT magic（复用 `build-bootimg.sh` 的验证逻辑）
+   - `dtb` 写入根节点 `qcom,msm-id = <0x164 0x20001>`、
+     `qcom,board-id = <0 0>`
+   - zip 内提供 `Image`（boot 内核）与 `dtb`（vendor_boot DTB），
+     `anykernel.sh` 校验 `ro.product.device=dagu`（或 `22081281AC`），
+     保留 ROM 原有 boot/vendor_boot ramdisk、cmdline 与 root 补丁
+
+## 刷入
+
+1. 下载 artifact 里的 `AnyKernel3_dagu_aosp_7.0_bakasu_*.zip`；
+2. 先备份当前可用的 `boot` / `vendor_boot`（或确认能线刷恢复）；
+3. 用支持 AnyKernel3 的 Recovery（如 TWRP/OrangeFox）刷入 zip；
+   - 自动识别当前 slot；
+   - 替换 **boot** 分区内核与 **vendor_boot** 分区 DTB；
+   - 若设备名不是 `dagu`/`22081281AC` 会中止；
+4. 首次启动可能较慢（首次启动 kernel + SELinux 加载）。BakaSU 需要安装
+   对应版本的管理器 APK（BakaSU Manager）。
+
+## 重要提醒与已知限制
+
+- **这是主线内核跑 AOSP 用户态，不是 4.19 厂商内核**。ROM 的 vendor HAL
+  通常按 4.19 高通内核接口编写：
+  - 触控走标准 evdev input，预期可用；
+  - 电量/充电走标准 `power_supply`，部分可用；
+  - **显示合成（HWC）、音频、相机 HAL 依赖高通内核私有接口**，可能黑屏、
+    无声或相机不可用，需要在 ROM/HAL 侧继续适配（例如 `drm_hwcomposer`）。
+  本构建首先验证「能启动到 Android、ADB 可用、触控/背光正常」。
+- AOSP 的 **metadata encryption（`dm-default-key`）** 驱动不在主线 7.0 中；
+  如果该 ROM 的 fstab 使用 metadata encryption，首次开机可能无法挂载
+  `/data`。需要时后续补 `dm-default-key`（待确认 ROM fstab）。
+- BakaSU 是内核态 root，**会替换掉原 ROM 4.19 内核里的 BakaSU**；本包已内置
+  BakaSU，无需再刷其它 root 补丁。
+- 模块：主线 7.0 的 dagu 驱动全部内建（`venus` 等仍按原 Linux 配置为模块，
+  未打进 zip）。ROM 原 `/vendor/lib/modules`（4.19 编译）无法在 7.0 上加载，
+  如有 init 报模块加载失败属正常现象，不影响内建驱动。
+- AK3 不会修改 cmdline；如需要调试参数，可在 fastboot 临时 `-c` 或自行改
+  boot 镜像的 cmdline。

@@ -112,6 +112,13 @@ devices/                   原厂 boot 头笔记（不含 dump 二进制）
 
 禁止把后置改成 C-PHY / `0x0114=0x0301`。禁止把 Himax `reset-gpios` 绑 GPIO100。禁止把 `vreg_l3a_0p9` 改成 1.104V。
 
+## AOSP Android 15 + BakaSU（AnyKernel3）
+
+当前 `main` 额外提供 AOSP 用内核配置与 AnyKernel3 打包（`linux-mainline/config/dagu-aosp.fragment`、`linux-mainline/scripts/aosp-*.sh/py`、`.github/workflows/build-dagu-aosp-ak3.yml`）：
+在既有 Linux 7.0 dagu 硬件适配之上加入 Android Binder/SELinux/存储/DMA-BUF 配置与 BakaSU manual hooks，
+CI 产物为 `AnyKernel3_dagu_aosp_7.0_bakasu_*.zip`（替换 boot 内核 + vendor_boot DTB，保留 ROM ramdisk）。
+详见 [linux-mainline/docs/dagu-aosp-anykernel3.md](linux-mainline/docs/dagu-aosp-anykernel3.md)。本地 `./linux-mainline/scripts/aosp-build.sh all` 亦可构建。
+
 ## 环境变量
 
 见 `linux-mainline/scripts/env.sh`：

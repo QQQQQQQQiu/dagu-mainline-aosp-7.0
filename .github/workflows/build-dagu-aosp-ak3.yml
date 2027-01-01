@@ -1,0 +1,114 @@
+name: Build Dagu AOSP 7.0 AK3 (BakaSU)
+
+# 为小米平板 5 Pro 12.4 (dagu) 的 AOSP Android 15 构建主line Linux 7.0 内核，
+# 内置 BakaSU (manual hooks) 并打包成 AnyKernel3 刷机包：
+#   * boot 分区：替换内核 Image（保留 ROM 的 ramdisk / root 补丁）
+#   * vendor_boot 分区：替换 DTB（保留 vendor ramdisk）
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/build-dagu-aosp-ak3.yml'
+      - 'linux-mainline/config/dagu*.fragment'
+      - 'linux-mainline/scripts/aosp-*'
+      - 'linux-mainline/scripts/apply-dts.sh'
+      - 'linux-mainline/scripts/apply-overlays.sh'
+      - 'linux-mainline/dts/**'
+      - 'linux-mainline/overlays/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dagu-aosp-7.0-ak3-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: dagu AOSP 7.0 + BakaSU -> AnyKernel3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      DAGU_AOSP_WORK: ${{ github.workspace }}/linux-mainline/out/aosp
+      DAGU_AOSP_CC: "ccache aarch64-linux-gnu-gcc"
+      CCACHE_DIR: ${{ github.workspace }}/linux-mainline/out/.ccache
+      CCACHE_MAXSIZE: 3G
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ca-certificates ccache cpio curl \
+            device-tree-compiler dwarves flex gawk gcc-aarch64-linux-gnu \
+            kmod libelf-dev libssl-dev make openssl python3 tar xz-utils \
+            unzip zip zstd
+
+      - name: Restore Linux 7.0 tarball cache
+        id: cache-tar
+        uses: actions/cache@v4
+        with:
+          path: linux-mainline/out/aosp/linux-7.0.tar.xz
+          key: linux-7.0-tar-xz-bb7f6d80-v1
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: linux-mainline/out/.ccache
+          key: dagu-aosp-7.0-ccache-${{ github.run_id }}
+          restore-keys: |
+            dagu-aosp-7.0-ccache-
+
+      - name: Fetch Linux 7.0 source and BakaSU
+        run: ./linux-mainline/scripts/aosp-build.sh fetch
+
+      - name: Apply dagu DTS/overlays and BakaSU manual hooks
+        run: ./linux-mainline/scripts/aosp-build.sh source
+
+      - name: Configure AOSP kernel
+        run: ./linux-mainline/scripts/aosp-build.sh config
+
+      - name: Build kernel Image and DTB
+        run: ./linux-mainline/scripts/aosp-build.sh kernel
+
+      - name: Pack AnyKernel3 zip
+        run: ./linux-mainline/scripts/aosp-build.sh pack
+
+      - name: Upload AnyKernel3 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dagu-aosp-7.0-bakasu-ak3-${{ github.run_number }}
+          path: |
+            linux-mainline/out/aosp/dist/AnyKernel3_dagu_aosp_*.zip
+            linux-mainline/out/aosp/dist/AnyKernel3_dagu_aosp_*.zip.sha256
+            linux-mainline/out/aosp/dist/config-7.0.0-dagu-aosp
+            linux-mainline/out/aosp/dist/kernelrelease.txt
+            linux-mainline/out/aosp/dist/Image
+            linux-mainline/out/aosp/dist/sm8250-xiaomi-dagu.dtb
+            linux-mainline/out/aosp/dist/prepared/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Save ccache for next run
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: linux-mainline/out/.ccache
+          key: dagu-aosp-7.0-ccache-${{ github.run_id }}
+
+      - name: Save Linux 7.0 tarball for next run
+        if: always() && steps.cache-tar.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: linux-mainline/out/aosp/linux-7.0.tar.xz
+          key: linux-7.0-tar-xz-bb7f6d80-v1

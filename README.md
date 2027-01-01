@@ -112,6 +112,16 @@ devices/                   Stock boot-header notes (no dump blobs)
 
 Do not copy C-PHY / `0x0114=0x0301` onto the rear sensor. Do not set Himax `reset-gpios` to GPIO100. Do not raise `vreg_l3a_0p9` to 1.104 V.
 
+## AOSP Android 15 + BakaSU (AnyKernel3)
+
+`main` also carries an AOSP variant: `linux-mainline/config/dagu-aosp.fragment`,
+`linux-mainline/scripts/aosp-*`, and `.github/workflows/build-dagu-aosp-ak3.yml`.
+The workflow builds mainline Linux 7.0 with Android kernel options and BakaSU
+manual hooks and produces `AnyKernel3_dagu_aosp_7.0_bakasu_*.zip` (boot kernel +
+vendor_boot DTB, ROM ramdisk untouched). See
+[linux-mainline/docs/dagu-aosp-anykernel3.md](linux-mainline/docs/dagu-aosp-anykernel3.md).
+Local build: `./linux-mainline/scripts/aosp-build.sh all`.
+
 ## Environment
 
 See `linux-mainline/scripts/env.sh`:
