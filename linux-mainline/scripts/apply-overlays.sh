@@ -44,6 +44,11 @@ install_src drivers/power/supply/dagu-usbpd-pm.c
 install_src drivers/power/supply/p9418-dagu.c
 install_src drivers/power/supply/xiaomi-dual-fg.c
 install_src drivers/watchdog/qcom-wdt-early-dagu.c
+# Android 12 vendor TEE compatibility: legacy /dev/ion and /dev/qseecom
+install_src drivers/misc/dagu_ion_compat.c
+install_src drivers/misc/dagu_ion_compat.h
+install_src drivers/misc/dagu_qseecom_compat.c
+install_src drivers/misc/dagu-compat/Kconfig
 install_src drivers/gpu/drm/msm/msm_fbdev.c
 install_src drivers/gpu/drm/msm/msm_gpu_resources_sysfs.c
 install_src drivers/media/i2c/imx596-dagu.c
@@ -118,6 +123,18 @@ append_once() {
 	local line=$3
 	grep -q "$needle" "$file" || echo "$line" >>"$file"
 }
+
+append_once "$KERNEL_SRC/drivers/misc/Makefile" \
+	'dagu_ion_compat.o' \
+	'obj-$(CONFIG_DAGU_ION_COMPAT) += dagu_ion_compat.o'
+
+append_once "$KERNEL_SRC/drivers/misc/Makefile" \
+	'dagu_qseecom_compat.o' \
+	'obj-$(CONFIG_DAGU_QSEECOM_COMPAT) += dagu_qseecom_compat.o'
+
+append_once "$KERNEL_SRC/drivers/misc/Kconfig" \
+	'dagu-compat/Kconfig' \
+	'source "drivers/misc/dagu-compat/Kconfig"'
 
 append_once "$KERNEL_SRC/drivers/gpu/drm/panel/Makefile" \
 	'DRM_PANEL_XIAOMI_DAGU_L81A' \

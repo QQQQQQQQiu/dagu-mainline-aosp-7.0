@@ -100,6 +100,9 @@ stage_source() {
 	log "修正 dwc3 DT 节点名（让 UDC 名为 a600000.dwc3，匹配 ROM 的 USB configfs 脚本）"
 	python3 "$ROOT/scripts/aosp-patch-dts.py" "$KERNEL_SRC"
 
+	log "打 qcom_scm 原始 QSEECOM 调用补丁（供 /dev/qseecom 兼容驱动使用）"
+	python3 "$ROOT/scripts/aosp-patch-qcom-scm.py" "$KERNEL_SRC"
+
 	log "接入 BakaSU 内核模块"
 	ln -sfn ../KernelSU/kernel "$KERNEL_SRC/drivers/kernelsu"
 	[ -f "$KERNEL_SRC/drivers/kernelsu/Kconfig" ] \
@@ -223,6 +226,8 @@ stage_config() {
 	require_y CONFIG_USB_F_FS
 	require_y CONFIG_USB_CONFIGFS_F_FS
 	require_y CONFIG_CHR_DEV_SG
+	require_y CONFIG_DAGU_ION_COMPAT
+	require_y CONFIG_DAGU_QSEECOM_COMPAT
 	require_not_y CONFIG_USB_G_SERIAL
 	require_y CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED
 	require_y CONFIG_QCOM_WDT

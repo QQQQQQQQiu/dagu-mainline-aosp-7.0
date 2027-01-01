@@ -132,6 +132,13 @@ CONFIG_USB_CONFIGFS_F_HID=y
 # RPMB through /dev/sg* (SG_IO).  Mainline leaves CHR_DEV_SG off by default.
 CONFIG_CHR_DEV_SG=y
 
+# ---- Android 12 vendor TEE compatibility ----
+# The ROM's keymaster@4.0 / gatekeeper HALs use libQSEEComAPI.so, which
+# needs classic /dev/qseecom and /dev/ion (msm ABI).  These two compat
+# drivers bridge to the mainline qcom_scm QSEECOM transport / tzmem.
+CONFIG_DAGU_ION_COMPAT=y
+CONFIG_DAGU_QSEECOM_COMPAT=y
+
 # ---- camera / venus: Linux V4L2 userspace only ----
 # dagu-display.fragment enables mainline CAMSS + sensors + venus by default.
 # AOSP uses its own vendor camera/media HALs, and the overlays' CAMSS call
