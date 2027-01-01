@@ -244,6 +244,24 @@ static int qs_query_feature(u32 feature, u32 *version)
 	return 0;
 }
 
+static u32 qs_dbg_seq;
+
+/*
+ * The ramoops console record on this board suffers deterministic per-byte
+ * corruption in several places, so debug values are repeated at different
+ * offsets; the host decoder does a majority vote per hex digit.
+ */
+static void qs_dbg_val(char tag, u32 seq, u32 val)
+{
+	char buf[160];
+	int p, i;
+
+	p = scnprintf(buf, sizeof(buf), "ZQ%c%03x ", tag, seq & 0xfff);
+	for (i = 0; i < 7; i++)
+		p += scnprintf(buf + p, sizeof(buf) - p, "%08x ", val);
+	pr_err("%s\n", buf);
+}
+
 static int qs_send_cmd_scm(struct qs_client *c, bool whitelist,
 			   phys_addr_t req_phys, u32 req_len,
 			   phys_addr_t rsp_phys, u32 rsp_len, u64 *res_out)
@@ -823,20 +841,33 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 
 		wl = qs_whitelist_supported && c->sg_tbl;
 		{
-			const u32 *rw = (const u32 *)((u8 *)c->sb_vaddr +
-					(req_uva - c->sb_uva));
-			pr_err("qseecom: SEND_CMD req words: %08x %08x %08x %08x %08x %08x %08x %08x\n",
-			       rw[0], rw[1], rw[2], rw[3], rw[4], rw[5], rw[6],
-			       rw[7]);
-		}
-		ret = qs_send_cmd_scm(c, wl, req_phys, req.cmd_req_len,
-				      rsp_phys, req.resp_len, res);
-		{
-			const u32 *ww = (const u32 *)((u8 *)c->sb_vaddr +
-					(rsp_uva - c->sb_uva));
-			pr_err("qseecom: SEND_CMD rsp words: %08x %08x %08x %08x %08x %08x %08x %08x\n",
-			       ww[0], ww[1], ww[2], ww[3], ww[4], ww[5], ww[6],
-			       ww[7]);
+			u32 sq = ++qs_dbg_seq;
+			u32 rw[4] = {}, ww[4] = {};
+			const u32 *p;
+
+			p = (const u32 *)((u8 *)c->sb_vaddr +
+					  (req_uva - c->sb_uva));
+			rw[0] = p[0]; rw[1] = p[1]; rw[2] = p[2]; rw[3] = p[3];
+			ret = qs_send_cmd_scm(c, wl, req_phys, req.cmd_req_len,
+					      rsp_phys, req.resp_len, res);
+			p = (const u32 *)((u8 *)c->sb_vaddr +
+					  (rsp_uva - c->sb_uva));
+			ww[0] = p[0]; ww[1] = p[1]; ww[2] = p[2]; ww[3] = p[3];
+
+			qs_dbg_val('A', sq, req.cmd_req_len);
+			qs_dbg_val('B', sq, req.resp_len);
+			qs_dbg_val('C', sq, ((wl ? 0x100 : 0) |
+					     ((u32)ret & 0xffff)));
+			qs_dbg_val('D', sq, (u32)res[0]);
+			qs_dbg_val('E', sq, (u32)res[2]);
+			qs_dbg_val('F', sq, rw[0]);
+			qs_dbg_val('G', sq, rw[1]);
+			qs_dbg_val('H', sq, rw[2]);
+			qs_dbg_val('I', sq, rw[3]);
+			qs_dbg_val('J', sq, ww[0]);
+			qs_dbg_val('K', sq, ww[1]);
+			qs_dbg_val('L', sq, ww[2]);
+			qs_dbg_val('M', sq, ww[3]);
 		}
 		if (!ret && res[0] == QSEOS_RESULT_SUCCESS)
 			return 0;
