@@ -42,36 +42,66 @@
   `dtb` 根节点含 `qcom,msm-id = <0x164 0x20001>`、`qcom,board-id = <0 0>`、
   `compatible = "xiaomi,dagu"`、`model = "Xiaomi Pad 5 Pro 12.4"`。
 
-### 首次真机刷入诊断（2027-01-01 12:46）
+### 真机刷入诊断（2027-01-01）
 
-首次用 KernelSU 管理器刷入 `20270101_035311` 后：logo 显示约 2 秒后直接进入
-fastboot；刷回 `boot_b`/`vendor_boot_b` 备份可正常开机。日志显示：
+#### 第一次（12:46，包 `20270101_035311`）
+
+用 KernelSU 管理器刷入后：logo 显示约 2 秒后直接进入 fastboot；刷回
+`boot_b`/`vendor_boot_b` 备份可正常开机。日志显示：
 
 - AK3 正确识别 `boot_b` / `vendor_boot_b`（A/B 槽位 B，boot header v3）；
 - `repack` 后 boot KERNEL_SZ 从 57.8 MB 变为 81.9 MB、vendor_boot DTB
-  从 1.61 MB 变为 197 KB、cmdline 仍保留 ROM 原始命令行；
+  从 1.61 MB 变为 197 KB；
 - 原始 cmdline 含 `reboot=panic_warm`，且缺少 dagu 主线 bring-up 参数；
-- `dagu.fragment` 为 Linux ramdisk 关闭了 `WATCHDOG_HANDLE_BOOT_ENABLED`：
-  ABL 留下的 KPSS 看门狗约 2 秒超时，而 Android init 不会在 2 秒内打开
-  `/dev/watchdog`，因此表现为 logo 2 秒后回 fastboot。
+- `dagu.fragment` 为 Linux ramdisk 关闭了 `WATCHDOG_HANDLE_BOOT_ENABLED`。
 
-修复（`486a3aa`）：
-1. `config/dagu-aosp.fragment` 强制 `CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y`，
-   内核在用户态接管前持续喂狗；
-2. `scripts/aosp-pack-ak3.sh` 在 vendor_boot `dump_boot` 后修改 header：
-   去掉 `reboot=panic_warm`，并用 AK3 的 `patch_cmdline` 追加经 Huabin
-   验证的 bring-up 参数：`iommu.strict=0`、`clk_ignore_unused`、
-   `pd_ignore_unused`、`regulator_ignore_unused`、`cpuidle.off=1`、
-   `arm-smmu.disable_bypass=0`、`fw_devlink=off`、
-   `fw_devlink.sync_state=disabled`、`kpti=off`、
-   `msm.dpu_use_virtual_planes=1`。AK3 刷入日志会打印
-   `dagu vendor_boot cmdline: ...` 以便确认。
+据此做的修复（`486a3aa`）：AOSP 配置强制
+`CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y`，AK3 在 vendor_boot `dump_boot`
+后去掉 `reboot=panic_warm` 并追加主线 bring-up 参数
+（`iommu.strict=0`、`clk_ignore_unused`、`pd_ignore_unused`、
+`regulator_ignore_unused`、`cpuidle.off=1`、
+`arm-smmu.disable_bypass=0`、`fw_devlink=off`、
+`fw_devlink.sync_state=disabled`、`kpti=off`、
+`msm.dpu_use_virtual_planes=1`）。
 
-> 若仍启动失败：恢复备份开机后，可用 root 读取 `/sys/fs/pstore/`
-> （DTS 的 ramoops 保留内存，`CONFIG_PSTORE_RAM/CONSOLE=y`）；若内核 panic，
-> `reboot=panic_warm` 已去掉，panic 会按 `CONFIG_PANIC_TIMEOUT=5` 重启并留下
-> pstore 日志，把 `ls /sys/fs/pstore/` 与 `cat /sys/fs/pstore/console-ramoops*`
-> 内容发来即可继续定位。
+#### 第二次（13:23，包 `20270101_051059`）—— 同样现象
+
+日志确认 cmdline 已正确改好并写入 `vendor_boot_b`，但仍然是 logo 约 2 秒
+后回 fastboot，且恢复 ROM 后 `/sys/fs/pstore` 为空（没有任何内核日志，
+说明内核很可能根本没被跳转进去）。
+
+**根因是 DTBO**（见 [dagu-dtbo-abl.md](dagu-dtbo-abl.md)）：这台 ABL
+在从 `vendor_boot` 取出 base DTB 后，**必须**把 `dtbo` 分区里的一条
+overlay apply 上去，选不中或 apply 失败都算 Load Error，不跳内核直接回
+fastboot（约 3 秒）。之前两次刷入只改了 `boot` 与 `vendor_boot`，
+`dtbo` 分区仍是 ROM 原厂的 29 条 CAF overlay 表：其中 idx 15 的 dagu
+overlay 有大量针对下游（4.19）节点的 `__fixups__`，而我们的主线 DTB
+（虽然已用 `-@` 编译、带 `__symbols__`）没有这些节点，libufdt apply
+失败 → ABL 弹回 fastboot。
+
+修复：
+1. 新增 `scripts/aosp-make-dtbo-stub.py`：用 `dtc -@` 生成 29 条 no-op
+   overlay（`&soc { dagu,dtbo-stub; }`），第 15 条 `qcom,board-id =
+   <0x33 0>`，其余为不会匹配本机的占位 board-id；保证 ABL 仍选中
+   idx 15、`androidboot.dtbo_idx` 与原厂一致。
+2. `scripts/aosp-pack-ak3.sh` 在打包时生成 `dtbo`（表 magic
+   `0xD7B7AB1E`，29 条），随 zip 一起放入。任何 AnyKernel3 的
+   `write_boot()` 会发现包根的 `dtbo` 并自动
+   `flash_generic dtbo` 写入 `dtbo_b`。
+3. 刷写前 anykernel.sh 会把当前 `dtbo_b` 备份到
+   `/sdcard/dagu-stock-dtbo_b.img`（失败则 `/data/local/tmp/`），
+   日志会打印 `DTBO backup: ...`。
+
+> **回刷 4.19 ROM 时必须同时恢复 dtbo_b**：ROM 的 `vendor_boot` base DTB
+> 依赖原厂 dtbo overlay 才能正常启动。恢复方法（有 root）：
+> `dd if=/sdcard/dagu-stock-dtbo_b.img of=/dev/block/by-name/dtbo_b`
+> 或 fastboot 刷回自己的 `dtbo_b` 备份。只恢复 `boot_b`/`vendor_boot_b`
+> 而保留 stub dtbo 时，4.19 可能同样无法启动或硬件异常。
+
+> 若这次仍无法启动：恢复三个分区后，确认日志里是否出现
+> `DTBO backup:` 以及 AK3 是否真的执行了 `flash_generic dtbo`（会打印
+> `/dev/block/by-name/dtbo_b`）；以及 root 下 `cat /proc/cmdline` 里
+> `androidboot.dtbo_idx` 的值，反馈给我继续定位。
 
 > 为适配 fresh v7.0 树，本 fork 对上游重叠补丁做了两处兼容处理：
 > `scripts/aosp-prepatch.py` 预先应用 `apply-overlays.sh` 中顺序靠后的

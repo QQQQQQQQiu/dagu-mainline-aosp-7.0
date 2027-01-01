@@ -6,7 +6,11 @@
 # The zip:
 #   * replaces the boot partition kernel with the prepared raw Image
 #   * replaces the vendor_boot DTB with the prepared dagu DTB
-#   * keeps the ROM's boot/vendor_boot ramdisks and cmdline untouched
+#   * replaces the DTBO with a 29-entry no-op stub (dagu at idx 15) so
+#     ABL's overlay apply succeeds against the mainline DTB (stock CAF
+#     overlay fixups do not resolve -> Load Error -> fastboot)
+#   * keeps the ROM's boot/vendor_boot ramdisks; vendor_boot cmdline gets
+#     the verified dagu bring-up args (panic_warm stripped)
 #
 # AnyKernel3 is pinned to a known commit.  Output goes to:
 #   $DAGU_AOSP_WORK/dist/AnyKernel3_dagu_aosp_7.0_bakasu_<timestamp>.zip
@@ -37,6 +41,19 @@ python3 "$ROOT/scripts/aosp-prepare-boot.py" \
 	--image "$DIST/Image" \
 	--dtb "$DIST/$DTB_NAME" \
 	--outdir "$DIST/prepared"
+
+DTC_BIN="${DTC:-}"
+if [ -z "$DTC_BIN" ] && [ -n "${KBUILD_OUTPUT:-}" ] && [ -x "$KBUILD_OUTPUT/scripts/dtc/dtc" ]; then
+	DTC_BIN="$KBUILD_OUTPUT/scripts/dtc/dtc"
+fi
+if [ -z "$DTC_BIN" ]; then
+	DTC_BIN="$(command -v dtc || true)"
+fi
+[ -n "$DTC_BIN" ] || die "缺少 dtc（device-tree-compiler）"
+log "生成 dagu dtbo-stub（29 条 no-op overlay，idx 15 = board-id 0x33 0）"
+python3 "$ROOT/scripts/aosp-make-dtbo-stub.py" \
+	--out "$DIST/prepared/dtbo" \
+	--dtc "$DTC_BIN"
 
 log "获取 AnyKernel3 @ ${AK3_COMMIT}"
 if [ ! -f "$AK3_WORK/tools/ak3-core.sh" ]; then
@@ -90,6 +107,23 @@ PATCH_VBMETA_FLAG=auto;
 
 # boot install: replace kernel in boot partition, keep ROM ramdisk/root patches
 dump_boot;
+
+# Back up the stock DTBO before replacing it with the no-op stub (the stock
+# ROM's 4.19 kernel needs the CAF overlay back; restore it together with
+# boot/vendor_boot when returning to the ROM).
+for bdir in /sdcard /data/local/tmp; do
+  if [ -d "\$bdir" ] && [ ! -f "\$bdir/dagu-stock-dtbo\$SLOT.img" ]; then
+    for ddev in "/dev/block/by-name/dtbo\$SLOT" "/dev/block/bootdevice/by-name/dtbo\$SLOT"; do
+      if [ -e "\$ddev" ]; then
+        if dd if="\$ddev" of="\$bdir/dagu-stock-dtbo\$SLOT.img" 2>/dev/null; then
+          ui_print " " "DTBO backup: \$bdir/dagu-stock-dtbo\$SLOT.img";
+          break 2;
+        fi;
+      fi;
+    done;
+  fi;
+done;
+
 write_boot;
 
 # vendor_boot (DTB) shell variables
@@ -130,6 +164,9 @@ EOF
 
 cp -f "$DIST/prepared/Image" "$AK3_WORK/Image"
 cp -f "$DIST/prepared/dtb" "$AK3_WORK/dtb"
+# AnyKernel3 write_boot() calls flash_generic dtbo automatically when a
+# file named dtbo/dtbo.img exists in the package root.
+cp -f "$DIST/prepared/dtbo" "$AK3_WORK/dtbo"
 rm -rf "$AK3_WORK/ramdisk" "$AK3_WORK/patch" "$AK3_WORK/modules"
 
 TIMESTAMP="$(date -u +%Y%m%d_%H%M%S)"
@@ -137,7 +174,7 @@ OUT="$DIST/AnyKernel3_dagu_aosp_${KERNEL_VER}_bakasu_${TIMESTAMP}.zip"
 rm -f "$OUT"
 (
 	cd "$AK3_WORK"
-	zip -q -r9 "$OUT" META-INF tools anykernel.sh Image dtb -x '*.git*'
+	zip -q -r9 "$OUT" META-INF tools anykernel.sh Image dtb dtbo -x '*.git*'
 )
 (
 	cd "$DIST"
@@ -151,7 +188,7 @@ from pathlib import Path
 z = zipfile.ZipFile(sys.argv[1])
 names = set(z.namelist())
 for need in ("META-INF/com/google/android/update-binary", "tools/ak3-core.sh",
-             "anykernel.sh", "Image", "dtb"):
+             "anykernel.sh", "Image", "dtb", "dtbo"):
     if need not in names:
         raise SystemExit(f"error: zip missing {need}")
 ak = z.read("anykernel.sh").decode()
@@ -164,12 +201,21 @@ if img[56:60] != b"ARM\x64":
     raise SystemExit("error: zip Image is not ARM64")
 if dtb[:4] != b"\xd0\x0d\xfe\xed":
     raise SystemExit("error: zip dtb is not FDT")
+dtbo = z.read("dtbo")
+import struct
+magic, total, hdr_sz, ent_sz, cnt, ent_off, page, _ver = struct.unpack_from(">8I", dtbo, 0)
+if magic != 0xD7B7AB1E or cnt != 29:
+    raise SystemExit(f"error: zip dtbo bad table magic={magic:#x} count={cnt}")
+size, off = struct.unpack_from(">II", dtbo, ent_off + 15 * ent_sz)
+if dtbo[off:off + 4] != b"\xd0\x0d\xfe\xed":
+    raise SystemExit("error: zip dtbo idx15 is not a FDT overlay")
 print(f"zip entries: {len(names)}")
 print(f"  anykernel.sh: {len(ak)} bytes")
 print(f"  Image: {len(img)} bytes (ARM64, prepared text_offset=0x80000)")
 print(f"  dtb:   {len(dtb)} bytes (FDT, msm-id/board-id patched)")
+print(f"  dtbo:  {len(dtbo)} bytes (table count={cnt}, idx15 size={size})")
 for i in sorted(z.infolist(), key=lambda x: x.filename):
-    if i.filename in ("Image", "dtb", "anykernel.sh") or i.filename.startswith("META-INF/"):
+    if i.filename in ("Image", "dtb", "dtbo", "anykernel.sh") or i.filename.startswith("META-INF/"):
         print(f"  {i.file_size:>10}  {i.filename}")
 PY
 

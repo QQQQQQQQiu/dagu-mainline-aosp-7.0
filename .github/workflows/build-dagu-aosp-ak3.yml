@@ -3,7 +3,9 @@ name: Build Dagu AOSP 7.0 AK3 (BakaSU)
 # 为小米平板 5 Pro 12.4 (dagu) 的 AOSP Android 15 构建主line Linux 7.0 内核，
 # 内置 BakaSU (manual hooks) 并打包成 AnyKernel3 刷机包：
 #   * boot 分区：替换内核 Image（保留 ROM 的 ramdisk / root 补丁）
-#   * vendor_boot 分区：替换 DTB（保留 vendor ramdisk）
+#   * vendor_boot 分区：替换 DTB 与 cmdline（保留 vendor ramdisk）
+#   * dtbo 分区：替换为 29 条 no-op stub（idx 15 = dagu board-id），
+#     否则 ABL 对主线 DTB apply 原厂 CAF overlay 失败会直接回 fastboot
 
 on:
   workflow_dispatch:
