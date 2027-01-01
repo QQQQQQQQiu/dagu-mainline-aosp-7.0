@@ -233,6 +233,38 @@ BOOT_CONFIG/FORCE。
 包 `AnyKernel3_dagu_aosp_7.0_bakasu_20270101_093421.zip`，SHA-256
 `655c2e5f10a40e48948ddd6e1ab7374a7b42f4914f3f262ffd4a511484bbed7d`。
 
+
+#### 第十次（17:5x，包 `20270101_093421`）—— recovery 下 adb 打通，定位 soc@0 路径问题
+
+关闭 `g_serial` 后 recovery 里 `adb shell` 可用（`uname -a` =
+`7.0.0-dagu-aosp`）。`/sys/class/udc/a600000.dwc3` 存在，
+`/config/usb_gadget/g1` 已由 init 建立。
+
+`dmesg`/`ls /dev/block` 显示：UFS 分区 `sda1…sda65` 正常、uevent 带
+`PARTNAME`，但 `/dev/block/by-name` 不存在，且
+`init: wait for '/dev/block/platform/soc/1d84000.ufshc' timed out`
+（`/init.recovery.qcom.rc:37`）。根因：主线 `sm8250.dtsi` 把 SoC 节点叫
+`soc@0`，UFS 平台设备路径变成 `/devices/platform/soc@0/...`，ueventd 的
+by-name 链接落到 `platform/soc@0/...`，而 Android 的
+`androidboot.boot_devices=soc/1d84000.ufshc` 和 recovery rc 都在等
+`platform/soc/...`，于是 `/dev/block/by-name/super`、`metadata` 找不到，
+第一阶段挂载失败（即 `couldn't load property file '/system/build.prop'` 的
+前因）。
+
+dmesg 还确认：面板 `panel-xiaomi-dagu-l81a` probe 成功、`fb0: msmdrmfb`、
+Himax HX83121 触控 `1600x2560` 正常、Nanosic 键盘/鼠标枚举、
+healthd 读到 `bq2597x-master` 电量；GPU/BT/ath11k/regulatory.db 固件在
+recovery 下 -2 属预期；音频 `soundwire: unable to get iface clock`、
+`snd-sm8250: MultiMedia1: error getting cpu dai name`（LPASS 时钟缺失，后续
+处理）；pstore 目录为空（正常开机那次未留下 kmsg dump）。
+
+修复（`d0f4b63`）：`scripts/aosp-patch-dts.py` 同时把 `soc@0` 改名为 `soc`，
+并把 qcom dts 里 `/soc@0/` 绝对路径引用改为 `/soc/`（仓库 dagu dts 同步
+修改）。构建 run `53122704695`（artifact `dagu-aosp-7.0-bakasu-ak3-19`），
+包 `AnyKernel3_dagu_aosp_7.0_bakasu_20270101_100347.zip`，SHA-256
+`74072c72e6b4fd9813777f58462fb0d58dde352537472fd461b9209758cdadd5`；
+已验证 DTB 根节点为 `soc`。
+
 > 为适配 fresh v7.0 树，本 fork 对上游重叠补丁做了两处兼容处理：
 > `scripts/aosp-prepatch.py` 预先应用 `apply-overlays.sh` 中顺序靠后的
 > VFE 提频补丁（上游脚本先检查其结果）；`apply-overlays.sh` 中
