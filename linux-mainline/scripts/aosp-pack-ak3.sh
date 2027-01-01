@@ -103,6 +103,28 @@ reset_ak;
 
 # vendor_boot install: replace DTB (vendor_boot-files/dtb), keep vendor ramdisk
 dump_boot;
+
+# Huabin dagu mainline bring-up cmdline (see scripts/build-bootimg.sh):
+#  - ABL pre-arms the KPSS watchdog; cpuidle.off=1 avoids CPU6 PSCI idle hang
+#  - arm-smmu.disable_bypass=0 keeps QHEE's display stream mapping
+#  - clk/pd/regulator_ignore_unused stop late init dropping panel rails
+#  - fw_devlink=off matches the verified Linux boot chain
+#  - kpti=off matches the verified Linux boot chain
+#  - strip reboot=panic_warm so a panic is not bounced straight to fastboot
+sed -i -e 's/ reboot=panic_warm//g' -e 's/reboot=panic_warm //g' \
+  -e 's/^cmdline=reboot=panic_warm/cmdline=/' "\$SPLITIMG/header" 2>/dev/null || true
+patch_cmdline "iommu.strict=" "iommu.strict=0";
+patch_cmdline "clk_ignore_unused" "clk_ignore_unused";
+patch_cmdline "pd_ignore_unused" "pd_ignore_unused";
+patch_cmdline "regulator_ignore_unused" "regulator_ignore_unused";
+patch_cmdline "cpuidle.off=" "cpuidle.off=1";
+patch_cmdline "arm-smmu.disable_bypass=" "arm-smmu.disable_bypass=0";
+patch_cmdline "fw_devlink=" "fw_devlink=off";
+patch_cmdline "fw_devlink.sync_state=" "fw_devlink.sync_state=disabled";
+patch_cmdline "kpti=" "kpti=off";
+patch_cmdline "msm.dpu_use_virtual_planes=" "msm.dpu_use_virtual_planes=1";
+echo "dagu vendor_boot cmdline: \$(grep '^cmdline=' "\$SPLITIMG/header")";
+
 write_boot;
 EOF
 

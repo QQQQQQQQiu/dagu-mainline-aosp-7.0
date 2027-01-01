@@ -6,6 +6,13 @@
 CONFIG_LOCALVERSION="-dagu-aosp"
 # CONFIG_LOCALVERSION_AUTO is not set
 
+# ABL leaves the KPSS watchdog armed and expires in ~2 s.  dagu.fragment
+# disables this for the Linux ramdisk (where PID1 opens /dev/watchdog
+# immediately), but Android init does not get there in 2 s -> bootloader
+# resets straight back to fastboot.  Keep the kernel petting it until
+# Android's watchdog userspace takes over.
+CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y
+
 # ---- Android Binder / IPC ----
 CONFIG_ANDROID_BINDER_IPC=y
 CONFIG_ANDROID_BINDERFS=y
