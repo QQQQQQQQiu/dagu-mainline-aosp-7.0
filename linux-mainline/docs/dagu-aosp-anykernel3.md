@@ -26,10 +26,13 @@
 
 ## 已验证的 CI 构建（2027-01-01）
 
-- 工作流 run：`53091587856`（提交 `486a3aa`）全部步骤成功；
-- artifact：`dagu-aosp-7.0-bakasu-ak3-10`（约 114 MB），内含
-  `AnyKernel3_dagu_aosp_7.0_bakasu_20270101_051059.zip`（约 31 MB），
-  SHA-256 `b774e1e140285ecd51bced8d9ad7863e479521991d28c16c3bf6bc28db6fb900`；
+- 最新工作流 run：`53096211280`（提交 `07048a7`）全部步骤成功；
+- artifact：`dagu-aosp-7.0-bakasu-ak3-11`（约 114 MB），内含
+  `AnyKernel3_dagu_aosp_7.0_bakasu_20270101_054814.zip`（约 31 MB），
+  SHA-256 `11afb7ec3e1b72ed69bdd42316d04d780fd9331ce3aa49f79d86c23c2573a0fb`；
+- zip 根目录：`anykernel.sh`、`Image`（ARM64，prepared `text_offset=0x80000`）、
+  `dtb`（197830 B，带 `__symbols__`）、`dtbo`（8384 B，`0xD7B7AB1E` 表，29 条，
+  idx 15 为 `qcom,board-id = <0x33 0>` 的 no-op overlay）；
 - `kernelrelease` = `7.0.0-dagu-aosp`；BakaSU `v1.0.0-e2a78aaa`
   （version code 35365，manual hook 模式）；
 - 配置确认：`CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y`、`CONFIG_QCOM_WDT=y`、
@@ -37,10 +40,7 @@
   `CONFIG_ANDROID_BINDER_IPC=y`、`CONFIG_ANDROID_BINDERFS=y`、
   `CONFIG_DMABUF_HEAPS* =y`、`CONFIG_FS_ENCRYPTION=y`、`CONFIG_F2FS_FS=y`、
   `CONFIG_EROFS_FS=y`、`CONFIG_DM_VERITY=y`、`CONFIG_USB_CONFIGFS_F_FS=y`、
-  `CONFIG_ZRAM_DEF_COMP="lz4"`、`CONFIG_BLK_INLINE_ENCRYPTION_FALLBACK=y`；
-- 产物中 `Image` 为 ARM64、`text_offset=0x80000`、内嵌 FDT magic 已清零；
-  `dtb` 根节点含 `qcom,msm-id = <0x164 0x20001>`、`qcom,board-id = <0 0>`、
-  `compatible = "xiaomi,dagu"`、`model = "Xiaomi Pad 5 Pro 12.4"`。
+  `CONFIG_ZRAM_DEF_COMP="lz4"`、`CONFIG_BLK_INLINE_ENCRYPTION_FALLBACK=y`。
 
 ### 真机刷入诊断（2027-01-01）
 
