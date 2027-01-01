@@ -33,6 +33,8 @@
 #include <linux/list.h>
 #include <linux/mutex.h>
 #include <linux/firmware/qcom/qcom_tzmem.h>
+#include <linux/scatterlist.h>
+#include <linux/string.h>
 
 #include "dagu_ion_compat.h"
 

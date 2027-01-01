@@ -36,6 +36,8 @@
 #include <linux/elf.h>
 #include <linux/firmware/qcom/qcom_tzmem.h>
 #include <linux/jiffies.h>
+#include <linux/limits.h>
+#include <linux/string.h>
 
 #include "dagu_ion_compat.h"
 
