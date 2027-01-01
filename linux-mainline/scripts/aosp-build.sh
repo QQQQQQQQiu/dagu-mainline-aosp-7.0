@@ -222,6 +222,7 @@ stage_config() {
 	require_y CONFIG_SECCOMP_FILTER
 	require_y CONFIG_USB_F_FS
 	require_y CONFIG_USB_CONFIGFS_F_FS
+	require_not_y CONFIG_USB_G_SERIAL
 	require_y CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED
 	require_y CONFIG_QCOM_WDT
 	require_y CONFIG_BOOT_CONFIG

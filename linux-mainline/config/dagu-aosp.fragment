@@ -18,6 +18,11 @@ CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y
 # them to /proc/bootconfig and Android init misses those ro.boot.* props.
 CONFIG_BOOT_CONFIG=y
 CONFIG_BOOT_CONFIG_FORCE=y
+# dagu.fragment builds the legacy g_serial gadget (=y) for the Linux ramdisk
+# console (ttyGS0).  It binds the first UDC at boot, so Android's configfs
+# gadget then fails with "couldn't find an available UDC or it's busy".
+# Android/recovery configure USB through configfs, so do not build it in.
+# CONFIG_USB_G_SERIAL is not set
 
 # ---- Android Binder / IPC ----
 CONFIG_ANDROID_BINDER_IPC=y
