@@ -250,6 +250,7 @@ static int qs_query_feature(u32 feature, u32 *version)
 }
 
 static u32 qs_dbg_seq;
+static DEFINE_SPINLOCK(qs_dbg_lock);
 
 static u32 qs_fnv(const void *p, size_t len)
 {
@@ -287,6 +288,40 @@ static void qs_dbg_word(u32 idx, u32 val)
 	p = scnprintf(buf, sizeof(buf), "ZW%03x ", idx & 0xfff);
 	for (i = 0; i < 7; i++)
 		p += scnprintf(buf + p, sizeof(buf) - p, "%08x ", val);
+	pr_err("%s\n", buf);
+}
+
+/* pre-SMC snapshot of the tail of the request buffer */
+static void qs_dbg_word_pre(u32 idx, u32 val)
+{
+	char buf[160];
+	int p, i;
+
+	p = scnprintf(buf, sizeof(buf), "ZV%03x ", idx & 0xfff);
+	for (i = 0; i < 7; i++)
+		p += scnprintf(buf + p, sizeof(buf) - p, "%08x ", val);
+	pr_err("%s\n", buf);
+}
+
+/*
+ * Single-line summary tying the fields of one SEND_CMD together even if
+ * unrelated kernel messages interleave: every value is repeated 3 times.
+ */
+static void qs_dbg_mix(u32 seq, u32 cmd, u32 status, u32 hpre, u32 hshm,
+		       u32 hpost, u32 ret, u32 res0, u32 req_len, u32 rsp_len)
+{
+	u32 v[10];
+	char buf[520];
+	int p = 0, i, j;
+
+	v[0] = cmd; v[1] = status; v[2] = hpre; v[3] = hshm; v[4] = hpost;
+	v[5] = ret; v[6] = res0; v[7] = req_len; v[8] = rsp_len; v[9] = 0x5a5a5a5a;
+	p += scnprintf(buf + p, sizeof(buf) - p, "ZX%03x ", seq & 0xfff);
+	for (i = 0; i < 10; i++) {
+		for (j = 0; j < 3; j++)
+			p += scnprintf(buf + p, sizeof(buf) - p, "%08x ", v[i]);
+		p += scnprintf(buf + p, sizeof(buf) - p, "| ");
+	}
 	pr_err("%s\n", buf);
 }
 
@@ -899,12 +934,29 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 
 		wl = qs_whitelist_supported && c->sg_tbl;
 		{
-			u32 sq = ++qs_dbg_seq;
+			u32 sq;
 			u32 rw[4] = {}, ww[4] = {};
 			const u32 *p;
+			unsigned long fl;
+			u32 i, nw;
+
+			spin_lock_irqsave(&qs_dbg_lock, fl);
+			sq = ++qs_dbg_seq;
+			spin_unlock_irqrestore(&qs_dbg_lock, fl);
 
 			p = (const u32 *)((u8 *)c->bounce + req_off);
 			rw[0] = p[0]; rw[1] = p[1]; rw[2] = p[2]; rw[3] = p[3];
+			nw = (req.cmd_req_len + 3) / 4;
+			if (nw > 140)
+				nw = 140;
+			if (rw[0] == 0x210f && nw >= 96) {
+				u32 lo = nw > 108 ? nw - 28 : 0;
+
+				spin_lock_irqsave(&qs_dbg_lock, fl);
+				for (i = lo; i < nw; i++)
+					qs_dbg_word_pre(i, p[i]);
+				spin_unlock_irqrestore(&qs_dbg_lock, fl);
+			}
 			ret = qs_send_cmd_scm(c, wl, req_phys, req.cmd_req_len,
 					      rsp_phys, req.resp_len, res);
 			dma_rmb();
@@ -913,6 +965,10 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			h_after = qs_fnv((u8 *)c->bounce + req_off,
 					 req.cmd_req_len);
 
+			spin_lock_irqsave(&qs_dbg_lock, fl);
+			qs_dbg_mix(sq, rw[0], ww[0], h_cfu, h_sbv, h_after,
+				   (u32)ret, (u32)res[0], req.cmd_req_len,
+				   req.resp_len);
 			qs_dbg_val('A', sq, req.cmd_req_len);
 			qs_dbg_val('B', sq, req.resp_len);
 			qs_dbg_val('C', sq, ((wl ? 0x100 : 0) |
@@ -931,17 +987,22 @@ static long qs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			qs_dbg_val('O', sq, h_sbv);
 			qs_dbg_val('P', sq, h_after);
 			if (ww[0] != 0 || ret || res[0]) {
-				const u32 *rw = (const u32 *)((u8 *)c->bounce +
-							      req_off);
-				u32 nw = (req.cmd_req_len + 3) / 4;
-				u32 i;
+				const u32 *rwp = (const u32 *)((u8 *)c->bounce +
+							       req_off);
 
-				if (nw > 140)
-					nw = 140;
 				for (i = 0; i < nw; i++)
-					qs_dbg_word(i, rw[i]);
+					qs_dbg_word(i, rwp[i]);
 			}
+			spin_unlock_irqrestore(&qs_dbg_lock, fl);
 		}
+		/*
+		 * TZ may write back into the request buffer (in-place blob
+		 * updates); on stock the request lives in the user-visible
+		 * shared buffer, so mirror that by copying it back.
+		 */
+		if (copy_to_user((void __user *)req_uva,
+				 (u8 *)c->bounce + req_off, req.cmd_req_len))
+			return -EFAULT;
 		if (copy_to_user((void __user *)rsp_uva,
 				 (u8 *)c->bounce + rsp_off, req.resp_len))
 			return -EFAULT;
